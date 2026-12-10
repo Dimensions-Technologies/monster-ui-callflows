@@ -1,0 +1,103 @@
+<div class="callflows-ring-group-editor">
+
+	<div class="rg-settings">
+		<div class="rg-field">
+			<label class="rg-label" for="rg_name">{{ i18n.oldCallflows.name_this_ring_group }}</label>
+			<div class="rg-control">
+				<input id="rg_name" class="rg-input rg-name" type="text" value="{{form.name}}" autocomplete="off"/>
+			</div>
+		</div>
+
+		<div class="rg-field">
+			<label class="rg-label" for="rg_strategy">{{ i18n.oldCallflows.ring_strategy }}</label>
+			<div class="rg-control">
+				<select id="rg_strategy" class="rg-select rg-strategy">
+					{{#select form.strategy.selected}}
+						{{#each form.strategy.items}}
+							<option value="{{ this.id }}">{{ this.name }}</option>
+						{{/each}}
+					{{/select}}
+				</select>
+			</div>
+		</div>
+
+		<div class="rg-field">
+			<label class="rg-label" for="rg_ringback">{{ i18n.oldCallflows.ringback }}</label>
+			<div class="rg-control rg-control-inline">
+				<select id="rg_ringback" class="rg-select rg-ringback">
+					{{#select form.ringback.selected}}
+						{{#each form.ringback.items}}
+							<option class="{{ this.class }}" value="{{ this.id }}">{{ this.name }}</option>
+						{{/each}}
+					{{/select}}
+				</select>
+				<button type="button" class="rg-link rg-media-action rg-media-edit" data-action="edit">{{ i18n.callflows.ringGroupEditor.editMedia }}</button>
+				<button type="button" class="rg-link rg-media-action" data-action="create">{{ i18n.callflows.ringGroupEditor.createMedia }}</button>
+			</div>
+		</div>
+
+		<div class="rg-field rg-shoutcast-field{{#unless form.ringback.isShoutcast}} rg-hidden{{/unless}}">
+			<label class="rg-label" for="rg_shoutcast">{{ i18n.callflows.media.shoutcastURL }}</label>
+			<div class="rg-control">
+				<input id="rg_shoutcast" class="rg-input rg-shoutcast-url" type="text" value="{{form.ringback.shoutcastValue}}" autocomplete="off"/>
+			</div>
+		</div>
+
+		<div class="rg-field">
+			<label class="rg-label" for="rg_repeats">{{ i18n.oldCallflows.numberOfTries }}</label>
+			<div class="rg-control">
+				<input id="rg_repeats" class="rg-input rg-input-narrow rg-repeats" type="number" min="1" max="99" value="{{form.repeats}}"/>
+			</div>
+		</div>
+	</div>
+
+	<div class="rg-picker">
+		<div class="rg-picker-bar">
+			<div class="rg-picker-type">
+				<select id="rg_category" class="rg-select rg-category">
+					<option value="all">{{ i18n.callflows.ringGroupEditor.allTypes }}</option>
+					{{#if miscSettings.filterRingGroupLists}}
+						<option value="personal_ring_group">{{ i18n.callflows.ring_groups.personal_ring_groups }}</option>
+						<option value="group">{{ i18n.callflows.ring_groups.groups }}</option>
+						<option value="phone_only_device">{{ i18n.callflows.ring_groups.phone_only_devices }}</option>
+						<option value="user">{{ i18n.callflows.ring_groups.users }}</option>
+						<option value="device">{{ i18n.callflows.ring_groups.devices }}</option>
+					{{else}}
+						<option value="user">{{ i18n.callflows.ring_groups.users }}</option>
+						<option value="device">{{ i18n.callflows.ring_groups.devices }}</option>
+						<option value="group">{{ i18n.callflows.ring_groups.groups }}</option>
+					{{/if}}
+				</select>
+			</div>
+
+			<div class="rg-search">
+				<span class="rg-search-icon material-symbols-outlined">search</span>
+				<input id="rg_search" class="rg-input rg-search-input" type="text" autocomplete="off" placeholder="{{ i18n.callflows.ringGroupEditor.searchPlaceholder }}"/>
+				<button type="button" class="rg-search-clear rg-hidden material-symbols-outlined" title="{{ i18n.callflows.ringGroupEditor.clearSearch }}">cancel</button>
+			</div>
+		</div>
+
+		<div class="rg-picker-results rg-hidden"></div>
+	</div>
+
+	<div class="rg-members">
+		<div class="rg-members-scroll">
+			<div class="rg-head rg-grid">
+				<span></span>
+				<span></span>
+				<span class="rg-cell-name">{{ i18n.callflows.ringGroupEditor.members }}</span>
+				<span class="rg-cell-delay">{{ i18n.oldCallflows.delays }}</span>
+				<span class="rg-cell-timeout">{{ i18n.oldCallflows.timeouts }}</span>
+				<span></span>
+			</div>
+			<div class="rg-member-list"></div>
+			<div class="rg-empty">{{ i18n.callflows.ringGroupEditor.noMembers }}</div>
+		</div>
+	</div>
+
+	<div class="rg-notice rg-hidden"></div>
+
+	<div class="rg-footer">
+		<button type="button" class="monster-button monster-button-primary rg-save">{{ i18n.save }}</button>
+	</div>
+</div>

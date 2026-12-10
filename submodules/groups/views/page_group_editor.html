@@ -1,0 +1,73 @@
+<div class="callflows-ring-group-editor callflows-page-group-editor">
+
+	<div class="rg-settings">
+		<div class="rg-field">
+			<label class="rg-label" for="pg_name">{{ i18n.oldCallflows.name_this_page_group }}</label>
+			<div class="rg-control">
+				<input id="pg_name" class="rg-input rg-name" type="text" value="{{form.name}}" autocomplete="off"/>
+			</div>
+		</div>
+
+		<div class="rg-field">
+			<label class="rg-label" for="pg_audio">{{ i18n.callflows.pageGroup.audio.label }}</label>
+			<div class="rg-control">
+				<select id="pg_audio" class="rg-select rg-audio">
+					{{#select form.audio}}
+						<option value="one-way">{{ i18n.callflows.pageGroup.audio.oneWay }}</option>
+						<option value="two-way">{{ i18n.callflows.pageGroup.audio.twoWay }}</option>
+					{{/select}}
+				</select>
+			</div>
+		</div>
+	</div>
+
+	<!-- the picker, its labels and the member list are shared with the ring group
+	     editor, so the generic strings come from the same i18n block -->
+	<div class="rg-picker">
+		<div class="rg-picker-bar">
+			<div class="rg-picker-type">
+				<select id="pg_category" class="rg-select rg-category">
+					<option value="all">{{ i18n.callflows.ringGroupEditor.allTypes }}</option>
+					{{#if miscSettings.filterRingGroupLists}}
+						<option value="personal_ring_group">{{ i18n.callflows.ring_groups.personal_ring_groups }}</option>
+						<option value="group">{{ i18n.callflows.ring_groups.groups }}</option>
+						<option value="phone_only_device">{{ i18n.callflows.ring_groups.phone_only_devices }}</option>
+						<option value="user">{{ i18n.callflows.ring_groups.users }}</option>
+						<option value="device">{{ i18n.callflows.ring_groups.devices }}</option>
+					{{else}}
+						<option value="user">{{ i18n.callflows.ring_groups.users }}</option>
+						<option value="device">{{ i18n.callflows.ring_groups.devices }}</option>
+						<option value="group">{{ i18n.callflows.ring_groups.groups }}</option>
+					{{/if}}
+				</select>
+			</div>
+
+			<div class="rg-search">
+				<span class="rg-search-icon material-symbols-outlined">search</span>
+				<input id="pg_search" class="rg-input rg-search-input" type="text" autocomplete="off" placeholder="{{ i18n.callflows.ringGroupEditor.searchPlaceholder }}"/>
+				<button type="button" class="rg-search-clear rg-hidden material-symbols-outlined" title="{{ i18n.callflows.ringGroupEditor.clearSearch }}">cancel</button>
+			</div>
+		</div>
+
+		<div class="rg-picker-results rg-hidden"></div>
+	</div>
+
+	<div class="rg-members rg-no-timing">
+		<div class="rg-members-scroll">
+			<div class="rg-head rg-grid">
+				<span></span>
+				<span></span>
+				<span class="rg-cell-name">{{ i18n.callflows.ringGroupEditor.members }}</span>
+				<span></span>
+			</div>
+			<div class="rg-member-list"></div>
+			<div class="rg-empty">{{ i18n.callflows.pageGroupEditor.noMembers }}</div>
+		</div>
+	</div>
+
+	<div class="rg-notice rg-hidden"></div>
+
+	<div class="rg-footer">
+		<button type="button" class="monster-button monster-button-primary rg-save">{{ i18n.save }}</button>
+	</div>
+</div>

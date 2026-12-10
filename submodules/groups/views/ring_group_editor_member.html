@@ -1,0 +1,10 @@
+<div class="rg-member rg-grid" data-id="{{id}}" data-endpoint_type="{{endpoint_type}}"{{#compare endpoint_type "===" "device"}} data-owner_id="{{owner_id}}"{{/compare}} data-delay="{{delay}}" data-timeout="{{timeout}}">
+	<span class="rg-handle material-symbols-outlined" title="{{ i18n.callflows.ringGroupEditor.reorder }}">drag_indicator</span>
+	<span class="rg-icon material-symbols-outlined">{{~#compare endpoint_type "===" "user"~}}person{{~else~}}{{~#compare endpoint_type "===" "device"~}}smartphone{{~else~}}groups{{~/compare~}}{{~/compare~}}</span>
+	<span class="rg-member-main"><span class="rg-member-name" title="{{name}}">{{name}}</span>{{#if extension}}<span class="rg-member-ext">({{extension}})</span>{{/if}}</span>
+	{{#unless hideTiming}}
+	<span class="rg-cell-delay"{{#if isPersonal}} title="{{ i18n.callflows.ringGroupEditor.delayUnavailable }}"{{/if}}><input class="rg-input rg-delay" type="text" value="{{delay}}"{{#if isPersonal}} disabled{{/if}}/></span>
+	<span class="rg-cell-timeout"><input class="rg-input rg-timeout" type="text" value="{{timeout}}"/></span>
+	{{/unless}}
+	<button type="button" class="rg-remove material-symbols-outlined" title="{{removeTitle}}">close</button>
+</div>
