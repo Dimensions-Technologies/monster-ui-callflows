@@ -1,0 +1,5 @@
+<div class="rg-result" data-id="{{id}}" data-endpoint_type="{{endpoint_type}}"{{#compare endpoint_type "===" "device"}} data-owner_id="{{owner_id}}"{{/compare}}>
+	<span class="rg-icon material-symbols-outlined">{{~#compare endpoint_type "===" "user"~}}person{{~else~}}{{~#compare endpoint_type "===" "device"~}}smartphone{{~else~}}groups{{~/compare~}}{{~/compare~}}</span>
+	<span class="rg-result-name" title="{{name}}">{{name}}</span>
+	<span class="rg-result-meta">{{#if extension}}<span class="rg-result-ext">({{extension}})</span>{{/if}}<span class="rg-badge">{{categoryLabel}}</span></span>
+</div>

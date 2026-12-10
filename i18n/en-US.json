@@ -591,6 +591,25 @@
 			"groups": "Groups",
 			"personal_ring_groups": "Personal Ring Groups"
 		},
+		"ringGroupEditor": {
+			"members": "Members",
+			"allTypes": "All types",
+			"searchPlaceholder": "Search users, devices and groups...",
+			"clearSearch": "Clear search",
+			"noMembers": "No members yet. Search above to add users, devices or groups.",
+			"noResults": "No matching users, devices or groups.",
+			"keepTyping": "Showing the closest matches - keep typing to narrow the list.",
+			"remove": "Remove from ring group",
+			"reorder": "Drag to reorder",
+			"delayUnavailable": "A personal ring group rings its own members, so a delay cannot be applied to it.",
+			"editMedia": "Edit",
+			"createMedia": "Create"
+		},
+		"pageGroupEditor": {
+			"remove": "Remove from page group",
+			"noMembers": "No members yet. Search above to add users, devices or groups.",
+			"removedMembers": "{{count}} member(s) of this page group no longer exist and have been removed from the list. Save to apply the change."
+		},
 		"media": {
 			"play_media": "Media",
 			"play_media_tip": "Play an audio file such as a greeting",
@@ -2030,9 +2049,6 @@
 		"users": "Users",
 		"devices": "Devices",
 		"groups": "Groups",
-		"device_name": "Device Name",
-		"user_name": "User Name",
-		"group_name": "Group Name",
 		"delete": "Delete",
 		"you_have_modified_this_callflow": "This Callflow has unsaved changes. Click Save to apply them.",
 		"you_have_modified_this_callflow_basic": "This Callflow has unsaved changes.",
@@ -2094,8 +2110,7 @@
 		"add_callflow_label": "Add Callflow",
 		"the_owner_of_this_device_is_already": "The owner of this device is already in the ring group. By adding this device, you will remove the User from this ring group. Would you like to continue anyway?",
 		"this_user_has_already_some_devices": "This user has already some devices belonging to them in this ring group. By adding them to the ring group, you will remove devices that were already in the ring group. Would you like to continue anyway?",
-		"undefined_device": "Undefined Device",
-		"ring_group_val": "Ring Group - ",
+		"ring_group_removed_members": "{{count}} member(s) of this ring group no longer exist and have been removed from the list. Save to apply the change.",
 		"not_setting_a_pin": "Not setting a PIN is a security risk, are you sure you don't want to set a PIN?",
 		"sip_code_caption": "SIP Code: ",
 		"please_enter_a_valide_sip_code": "Please enter a valide SIP code.",

@@ -7,6 +7,7 @@
 @import url('../submodules/directory/directory.css');
 @import url('../submodules/timeofday/timeofday.css');
 @import url('../submodules/groups/groups.css');
+@import url('../submodules/groups/ring_group_editor.css');
 @import url('../submodules/featurecodes/featurecodes.css');
 @import url('../submodules/temporalset/temporalset.css');
 @import url('../submodules/vmbox/vmbox.css');
@@ -1911,10 +1912,6 @@
 
 /********** Misc images **********/
 
-.callflows-port#ring_group_popup #two_columns .column.right ul.connect.no_element {
-	background: url(static/images/empty_ring_group.png) no-repeat center;
-}
-
 .callflows-port #two_columns .wrapper li a.drag_btn {
 	background-image: url(static/images/drag_btn_28.png);
 }
@@ -2684,58 +2681,6 @@
 	padding-right: 26px;
 }
 
-
-/* ring groups */
-.dialog_popup.callflows-port.callflow-action-group {
-	width: 800px;
-	padding-top: 20px;
-}
-
-.dialog_popup.callflows-port.callflow-action-group .group-settings .popup_field,
-.dialog_popup.callflows-port.callflow-action-group .page-group-settings .popup_field {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	/*justify-content: flex-end;*/
-}
-
-.dialog_popup.callflows-port.callflow-action-group .group-settings label {
-	margin-right: 10px;
-	white-space: nowrap; /* Prevent label text from wrapping */
-	width: 180px;
-	margin-left: 44px;
-}
-
-.dialog_popup.callflows-port.callflow-action-group .page-group-settings label {
-	margin-right: 10px;
-	white-space: nowrap; /* Prevent label text from wrapping */
-	width: 120px;
-}
-
-.dialog_popup.callflows-port.callflow-action-group .group-settings input,
-.dialog_popup.callflows-port.callflow-action-group .group-settings select,
-.dialog_popup.callflows-port.callflow-action-group .page-group-settings input,
-.dialog_popup.callflows-port.callflow-action-group .page-group-settings select {
-	max-width: none; /* Remove any max-width constraints */
-	box-sizing: border-box; /* Include padding and border in width */
-	margin-bottom: 0px;
-	width: 220px !important;
-	height: 30px !important;
-}
-
-.dialog_popup.callflows-port.callflow-action-group .group-settings .end_column {
-	width: 100px;
-}
-
-.dialog_popup.callflows-port.callflow-action-group #two_columns {
-	display: flex;
-	justify-content: center;
-}
-
-.dialog_popup.callflows-port.callflow-action-group #two_columns #settings-dropdown {
-	display: flex;
-	align-items: left;
-}
 
 /* class to control scrollbar visibility */
 .scrollbar-hidden {

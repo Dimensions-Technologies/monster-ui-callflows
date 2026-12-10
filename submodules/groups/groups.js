@@ -1002,1215 +1002,650 @@ define(function(require) {
 			return data;
 		},
 
-		/*
-		groupsEditPageGroup: function(node, callback) {
-			var self = this;
+		/**
+		 * Builds the one alphabetical catalogue of users, devices and groups that the
+		 * ring group and page group editors pick their members from, and resolves this
+		 * node's saved members against it. A member that cannot be resolved points at an
+		 * entity that has since been deleted, and is reported as stale rather than shown.
+		 */
+		groupsLoadEndpointCatalogue: function(node, options, globalCallback) {
+			var self = this,
+				i18n = self.i18n.active(),
+				default_timeout = '20',
+				default_delay = '0',
+				metadataEndpoints = node.getMetadata('endpoints') || [],
+				// the pick lists only ever need a handful of keys, so ask for those alone
+				// rather than pulling whole documents for every user and device on the
+				// account - 5.x honours the projection, 4.x ignores it and returns its
+				// usual summary, which simply carries no presence_id to show
+				userFields = ['id', 'first_name', 'last_name', 'presence_id'],
+				deviceFields = ['id', 'name', 'owner_id', 'dimension', 'presence_id'],
+				groupFields = ['id', 'name', 'userid'],
+				requests = {
+					devices: function(callback) {
+						self.groupsRequestDeviceList({
+							data: {
+								filters: {
+									fields: deviceFields
+								}
+							},
+							success: function(data) {
+								callback(null, data);
+							}
+						}, false, true);
+					},
+					groups: function(callback) {
+						self.groupsGroupList(function(data) {
+							callback(null, data);
+						}, false, groupFields);
+					},
+					users: function(callback) {
+						self.groupsRequestUserList({
+							data: {
+								filters: {
+									fields: userFields
+								}
+							},
+							success: function(data) {
+								callback(null, data);
+							}
+						});
+					}
+				};
 
-			monster.waterfall([
-				function(callback) {
+			// the ringback list belongs to the ring group editor alone
+			if (_.get(options, 'includeMedia') !== false) {
+				requests.media = function(callback) {
+					self.groupsMediaList(function(data) {
+						callback(null, data);
+					});
+				};
+			}
+
+			// phone only devices and personal ring groups are only separate categories when
+			// the account filters the pick lists - without that setting neither request
+			// carries a filter, so both would just fetch a second copy of a list we already
+			// have and then be thrown away
+			if (miscSettings.filterRingGroupLists) {
+				requests.phoneOnlyDevices = function(callback) {
 					self.groupsRequestDeviceList({
+						data: {
+							filters: {
+								fields: deviceFields
+							}
+						},
 						success: function(data) {
 							callback(null, data);
 						}
-					});
-				}
-			], function(err, data) {
-				var popup,
-					popup_html,
-					endpoints = node.getMetadata('endpoints'),
-					selected_endpoints = {},
-					unselected_endpoints = [],
-					unselected_groups = [],
-					unselected_devices = [],
-					unselected_users = [];
+					}, true, true);
+				};
 
-				if (endpoints) {
-					// We need to translate the endpoints to prevent nasty O(N^2) time complexities,
-					// we also need to clone to prevent managing of objects
-					$.each($.extend(true, {}, endpoints), function(i, obj) {
-						obj.name = 'Undefined Device';
-						selected_endpoints[obj.id] = obj;
-					});
+				requests.personalRingGroups = function(callback) {
+					self.groupsGroupList(function(data) {
+						callback(null, data);
+					}, true, groupFields);
+				};
+			}
+
+			monster.parallel(requests, function(err, results) {
+				if (err) {
+					console.error('Error occurred while fetching ring group data:', err);
+					return;
 				}
 
-				$.each(data, function(i, obj) {
-					obj.endpoint_type = 'device';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'device';
-						selected_endpoints[obj.id].owner_id = obj.owner_id;
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						unselected_devices.push(obj);
+				var catalogue = [],
+					byId = {},
+					userExtensions = _.transform(results.users || [], function(extensions, user) {
+						if (user.presence_id) {
+							extensions[user.id] = String(user.presence_id);
+						}
+					}, {}),
+					categories = miscSettings.filterRingGroupLists
+						? [
+							{ key: 'personal_ring_group', endpointType: 'group', label: i18n.callflows.ring_groups.personal_ring_groups, list: results.personalRingGroups },
+							{ key: 'group', endpointType: 'group', label: i18n.callflows.ring_groups.groups, list: results.groups },
+							{ key: 'phone_only_device', endpointType: 'device', label: i18n.callflows.ring_groups.phone_only_devices, list: results.phoneOnlyDevices },
+							{ key: 'user', endpointType: 'user', label: i18n.callflows.ring_groups.users, list: results.users },
+							{ key: 'device', endpointType: 'device', label: i18n.callflows.ring_groups.devices, list: results.devices }
+						]
+						: [
+							{ key: 'user', endpointType: 'user', label: i18n.callflows.ring_groups.users, list: results.users },
+							{ key: 'device', endpointType: 'device', label: i18n.callflows.ring_groups.devices, list: results.devices },
+							{ key: 'group', endpointType: 'group', label: i18n.callflows.ring_groups.groups, list: results.groups }
+						];
+
+				// a user keeps their extension in presence_id, and so does a phone only
+				// (communal) device - an owned device's presence_id is its owner's, which
+				// would read as the device having a number of its own, so it is left off; a
+				// personal ring group borrows the extension of the user named by userid
+				var extensionFor = function(entity, category) {
+					if (category.endpointType === 'user') {
+						return entity.presence_id || '';
 					}
+
+					if (category.endpointType === 'device') {
+						return _.get(entity, 'dimension.type') === 'communal'
+							? (entity.presence_id || '')
+							: '';
+					}
+
+					return entity.userid
+						? (userExtensions[entity.userid] || '')
+						: '';
+				};
+
+				var addToCatalogue = function(entity, category) {
+					if (!entity || !entity.id || !category || byId.hasOwnProperty(entity.id)) {
+						return;
+					}
+
+					var name = category.endpointType === 'user'
+						? entity.first_name + ' ' + entity.last_name
+						: entity.name;
+
+					byId[entity.id] = {
+						id: entity.id,
+						name: name,
+						// lowercased once here rather than once per entity on every keystroke
+						// in the picker
+						searchName: (name || '').toLowerCase(),
+						extension: extensionFor(entity, category),
+						endpoint_type: category.endpointType,
+						owner_id: entity.owner_id || '',
+						// a personal ring group rings its owner's own devices, so a per member
+						// delay has no effect on one. 5.x names the owning user in userid, and
+						// an account that filters the pick lists gives them a category of their
+						// own - on 4.x without that filter there is nothing to tell one apart, so
+						// it is treated as an ordinary group
+						isPersonal: category.key === 'personal_ring_group'
+							|| (category.endpointType === 'group' && !!entity.userid),
+						category: category.key,
+						categoryLabel: category.label
+					};
+
+					catalogue.push(byId[entity.id]);
+				};
+
+				var buildMembers = function(hiddenDevices) {
+					var members = [],
+						staleCount = 0;
+
+					_.each(metadataEndpoints, function(endpoint) {
+						var known = byId[endpoint.id];
+
+						if (!known && hiddenDevices.hasOwnProperty(endpoint.id)) {
+							// a real device that the pick lists filter out - make it pickable so
+							// removing it by mistake stays undoable while the dialog is open
+							addToCatalogue(hiddenDevices[endpoint.id], _.find(categories, { key: 'device' }));
+							known = byId[endpoint.id];
+						}
+
+						if (!known) {
+							staleCount++;
+							return;
+						}
+
+						members.push({
+							id: known.id,
+							name: known.name,
+							extension: known.extension,
+							endpoint_type: known.endpoint_type,
+							owner_id: known.owner_id,
+							isPersonal: known.isPersonal,
+							delay: _.isUndefined(endpoint.delay) ? default_delay : endpoint.delay,
+							timeout: _.isUndefined(endpoint.timeout) ? default_timeout : endpoint.timeout
+						});
+					});
+
+					globalCallback({
+						catalogue: _.sortBy(catalogue, 'searchName'),
+						members: members,
+						staleCount: staleCount,
+						media: _.sortBy(results.media, function(medium) {
+							return (medium.name || '').toLowerCase();
+						})
+					});
+				};
+
+				_.each(categories, function(category) {
+					_.each(category.list, function(entity) {
+						addToCatalogue(entity, category);
+					});
 				});
 
-				unselected_devices = _.sortBy(unselected_devices, 'name');
-
-				self.groupsGroupList(function(_data) {
-					$.each(_data, function(i, obj) {
-						obj.endpoint_type = 'group';
-						if (obj.id in selected_endpoints) {
-							selected_endpoints[obj.id].endpoint_type = 'group';
-							selected_endpoints[obj.id].name = obj.name;
-						} else {
-							unselected_groups.push(obj);
-						}
+				// a member the pick lists cannot account for is either a device the account
+				// filters hide (hot desks, legacy pbx, landlines) or a reference to something
+				// that has since been deleted. Only then is the full, unfiltered device list
+				// worth fetching - on a large account it is the most expensive request of the
+				// lot, and most ring groups never need it
+				var needsHiddenDevices = miscSettings.filterRingGroupLists
+					&& _.some(metadataEndpoints, function(endpoint) {
+						return !byId.hasOwnProperty(endpoint.id);
 					});
 
-					unselected_groups = _.sortBy(unselected_groups, 'name');
+				if (!needsHiddenDevices) {
+					buildMembers({});
+					return;
+				}
 
-					monster.waterfall([
-						function(callback) {
-							self.groupsRequestUserList({
-								success: function(data) {
-									callback(null, data);
-								}
-							});
-						}
-					], function(err, _data) {
-						$.each(_data, function(i, obj) {
-							obj.name = obj.first_name + ' ' + obj.last_name;
-							obj.endpoint_type = 'user';
-							if (obj.id in selected_endpoints) {
-								selected_endpoints[obj.id].endpoint_type = 'user';
-								selected_endpoints[obj.id].name = obj.name;
-							} else {
-								unselected_users.push(obj);
-							}
-						});
-						unselected_users = _.sortBy(unselected_users, 'name');
-
-						popup_html = $(self.getTemplate({
-							name: 'page_group_dialog',
-							data: {
-								form: {
-									name: node.getMetadata('name') || '',
-									audio: node.getMetadata('audio') || 'one-way'
-								}
-							},
-							submodule: 'groups'
-						}));
-						$.each(unselected_groups, function() {
-							$('#groups_pane .connect.left', popup_html)
-								.append($(self.getTemplate({
-									name: 'page_group_element',
-									data: this,
-									submodule: 'groups'
-								})));
-						});
-
-						$.each(unselected_devices, function() {
-							$('#devices_pane .connect.left', popup_html)
-								.append($(self.getTemplate({
-									name: 'page_group_element',
-									data: this,
-									submodule: 'groups'
-								})));
-						});
-
-						$.each(unselected_users, function() {
-							$('#users_pane .connect.left', popup_html)
-								.append($(self.getTemplate({
-									name: 'page_group_element',
-									data: this,
-									submodule: 'groups'
-								})));
-						});
-
-						$.each(selected_endpoints, function() {
-							//Check if user/device exists.
-							if (this.endpoint_type) {
-								$('.connect.right', popup_html)
-									.append($(self.getTemplate({
-										name: 'page_group_element',
-										data: this,
-										submodule: 'groups'
-									})));
-							}
-						});
-
-						$('#name', popup_html).bind('keyup blur change', function() {
-							$('.column.right .title', popup_html).html('Page Group - ' + $(this).val());
-						});
-
-						$('ul.settings1 > li > a', popup_html).click(function(item) {
-							$('.pane_content', popup_html).hide();
-
-							//Reset Search field
-							$('.searchfield', popup_html).val('');
-							$('.column.left li', popup_html).show();
-
-							$('ul.settings1 > li', popup_html).removeClass('current');
-
-							var tab_id = $(this).attr('id');
-
-							if (tab_id === 'users_tab_link') {
-								$('#users_pane', popup_html).show();
-							} else if (tab_id === 'devices_tab_link') {
-								$('#devices_pane', popup_html).show();
-							} else if (tab_id === 'groups_tab_link') {
-								$('#groups_pane', popup_html).show();
-							} else if (tab_id === 'personal_ring_groups_tab_link') {
-								$('#groups_pane', popup_html).show();
-							}
-
-							$(this).parent().addClass('current');
-						});
-
-						$('.searchsubmit2', popup_html).click(function() {
-							$('.searchfield', popup_html).val('');
-							$('.column li', popup_html).show();
-						});
-
-						$('#devices_pane .searchfield', popup_html).keyup(function() {
-							$('#devices_pane .column.left li').each(function() {
-								if ($('.item_name', $(this)).html().toLowerCase().indexOf($('#devices_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-									$(this).hide();
-								} else {
-									$(this).show();
-								}
-							});
-						});
-
-						$('#users_pane .searchfield', popup_html).keyup(function() {
-							$('#users_pane .column.left li').each(function() {
-								if ($('.item_name', $(this)).html().toLowerCase().indexOf($('#users_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-									$(this).hide();
-								} else {
-									$(this).show();
-								}
-							});
-						});
-
-						$('#groups_pane .searchfield', popup_html).keyup(function() {
-							$('#groups_pane .column.left li').each(function() {
-								if ($('.item_name', $(this)).html().toLowerCase().indexOf($('#groups_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-									$(this).hide();
-								} else {
-									$(this).show();
-								}
-							});
-						});
-
-						if ($.isEmptyObject(selected_endpoints)) {
-							$('.column.right .connect', popup_html).addClass('no_element');
-						} else {
-							$('.column.right .connect', popup_html).removeClass('no_element');
-						}
-
-						$('.column.left .options', popup_html).hide();
-						$('.column.left .actions', popup_html).hide();
-
-						$('.options .option.delay', popup_html).bind('keyup', function() {
-							$(this).parents('li').data('delay', $(this).val());
-						});
-
-						$('.options .option.timeout', popup_html).bind('keyup', function() {
-							$(this).parents('li').data('timeout', $(this).val());
-						});
-
-						$('#save_ring_group', popup_html).click(function() {
-							var name = $('#name', popup_html).val();
-							var audio = $('#audio', popup_html).val();
-
-							endpoints = [];
-
-							$('.right .connect li', popup_html).each(function() {
-								var item_data = $(this).data();
-								delete item_data.owner_id;
-								endpoints.push(item_data);
-							});
-
-							node.setMetadata('endpoints', endpoints);
-							node.setMetadata('name', name);
-							node.setMetadata('audio', audio);
-							node.caption = name;
-
-							popup.dialog('close');
-						});
-
-						popup = monster.ui.dialog(popup_html, {
-							title: self.i18n.active().oldCallflows.page_group_title,
-							beforeClose: function() {
-								if (typeof callback === 'function') {
-									callback();
-								}
-							}
-						});
-
-						// $('.scrollable', popup).jScrollPane({
-						// 	horizontalDragMinWidth: 0,
-						// 	horizontalDragMaxWidth: 0
-						// });
-
-						$('.connect', popup).sortable({
-							connectWith: $('.connect.right', popup),
-							zIndex: 2000,
-							helper: 'clone',
-							appendTo: $('.wrapper', popup),
-							scroll: false,
-							tolerance: 'pointer',
-							receive: function(ev, ui) {
-								var data = ui.item[0].dataset,
-									list_li = [],
-									confirm_text;
-
-								if (data.endpoint_type === 'device') {
-									confirm_text = self.i18n.active().oldCallflows.the_owner_of_this_device_is_already;
-									$('.connect.right li', popup_html).each(function() {
-										if ($(this).data('id') === data.owner_id) {
-											list_li.push($(this));
-										}
-									});
-								} else if (data.endpoint_type === 'user') {
-									confirm_text = self.i18n.active().oldCallflows.this_user_has_already_some_devices;
-									$('.connect.right li', popup_html).each(function() {
-										if ($(this).data('owner_id') === data.id) {
-											list_li.push($(this));
-										}
-									});
-								}
-
-								if (list_li.length > 0) {
-									monster.ui.confirm(confirm_text,
-										function() {
-											$.each(list_li, function() {
-												remove_element(this);
-											});
-										},
-										function() {
-											remove_element(ui.item);
-										}
-									);
-								}
-
-								if ($(this).hasClass('right')) {
-									$('.options', ui.item).show();
-									$('.actions', ui.item).show();
-									//$('.item_name', ui.item).addClass('right');
-									$('.column.right .connect', popup).removeClass('no_element');
-								}
-							}
-						});
-
-						$(popup_html).delegate('.trash', 'click', function() {
-							var $parent_li = $(this).parents('li').first();
-							remove_element($parent_li);
-						});
-
-						$('.pane_content', popup_html).hide();
-						$('#users_pane', popup_html).show();
-
-						var remove_element = function(li) {
-							var $parent_li = li;
-							var data = $parent_li.data();
-							data.name = jQuery.trim($('.item_name', $parent_li).html());
-							$('#' + data.endpoint_type + 's_pane .connect.left', popup_html)
-								.append($(self.getTemplate({
-									name: 'page_group_element',
-									data: data,
-									submodule: 'groups'
-								})));
-							$parent_li.remove();
-
-							if ($('.connect.right li', popup_html).size() === 0) {
-								$('.column.right .connect', popup).addClass('no_element');
-							}
-
-							if (data.name.toLowerCase().indexOf($('#' + data.endpoint_type + 's_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-								$('#' + data.id, popup_html).hide();
-							}
-						};
-					});
+				self.groupsRequestAllDevices(function(devices) {
+					buildMembers(_.keyBy(devices, 'id'));
 				});
 			});
 		},
 
-		*/
+		// the member picker, the member list and the rules for adding and removing a
+		// member are identical in the ring group and page group editors - only the
+		// settings above them and what each one saves differ, so both bind this and
+		// keep their own form handling to themselves
+		groupsBindGroupEditor: function(args) {
+			var self = this,
+				i18n = self.i18n.active(),
+				$editor = args.$editor,
+				catalogue = args.catalogue,
+				hideTiming = args.hideTiming === true,
+				removeTitle = args.removeTitle,
+				defaultDelay = args.defaultDelay || '0',
+				defaultTimeout = args.defaultTimeout || '20',
+				$members = $('.rg-member-list', $editor),
+				$picker = $('.rg-picker', $editor),
+				$results = $('.rg-picker-results', $editor),
+				$search = $('.rg-search-input', $editor),
+				$category = $('.rg-category', $editor);
 
+			var renderMember = function(entity, delay, timeout) {
+				// a delay cannot be applied to a personal ring group, so its field is held
+				// at zero rather than left showing a number that would never take effect
+				var isPersonal = entity.isPersonal === true;
 
-		groupsEditPageGroup: function(node, callback) {
-			var self = this;
+				return self.getTemplate({
+					name: 'ring_group_editor_member',
+					data: {
+						id: entity.id,
+						name: entity.name,
+						extension: entity.extension || '',
+						endpoint_type: entity.endpoint_type,
+						owner_id: entity.owner_id || '',
+						isPersonal: isPersonal,
+						delay: isPersonal ? '0' : delay,
+						timeout: timeout,
+						// a page group rings everyone at once, so it has no per member
+						// delay or timeout to show
+						hideTiming: hideTiming,
+						removeTitle: removeTitle
+					},
+					submodule: 'groups'
+				});
+			};
 
-			monster.parallel({
-				unfilteredDevices: function(callback) {
-					self.groupsRequestDeviceList({
-						success: function(data) {
-							callback(null, data);
+			// Chosen keeps its control and its drop looking like a single piece while the
+			// drop is open - the picker does the same, so the search box holds the active
+			// border and loses its bottom corners for as long as the results show
+			var closeResults = function() {
+				$results.addClass('rg-hidden');
+				$picker.removeClass('rg-picker-open');
+			};
+
+			var refreshState = function() {
+				var count = $('.rg-member', $editor).length,
+					isNamed = $.trim($('.rg-name', $editor).val()) !== '';
+
+				$('.rg-empty', $editor).toggleClass('rg-hidden', count > 0);
+				$('.rg-save', $editor).prop('disabled', !(count > 0 && isNamed));
+			};
+
+			var memberIds = function() {
+				var ids = {};
+
+				$('.rg-member', $editor).each(function() {
+					ids[$(this).data('id')] = true;
+				});
+
+				return ids;
+			};
+
+			// The catalogue is one alphabetical list across every type, so a flat cap
+			// would fill up with whichever type happens to sort first (all devices, on
+			// an account that names them numerically). Cap per category instead, so
+			// "All types" always shows some of each.
+			var renderResults = function() {
+				var query = $.trim($search.val()).toLowerCase(),
+					category = $category.val(),
+					taken = memberIds(),
+					isEveryType = category === 'all',
+					limit = isEveryType ? 12 : 200,
+					seen = {},
+					truncated = false,
+					matches = [];
+
+				_.each(catalogue, function(entity) {
+					if (taken.hasOwnProperty(entity.id)) {
+						return;
+					}
+					if (!isEveryType && entity.category !== category) {
+						return;
+					}
+					if (query
+						&& entity.searchName.indexOf(query) === -1
+						&& (entity.extension || '').indexOf(query) === -1) {
+						return;
+					}
+
+					seen[entity.category] = (seen[entity.category] || 0) + 1;
+
+					if (seen[entity.category] > limit) {
+						truncated = true;
+						return;
+					}
+
+					matches.push(entity);
+				});
+
+				// the panel itself carries the border and the rounded bottom corners, so
+				// the scrolling happens one level in - a scrollbar sitting inside a rounded
+				// box squares off the corner it occupies
+				var $scroll = $('<div class="rg-picker-scroll"/>');
+
+				if (matches.length) {
+					$scroll.html(_.map(matches, function(entity) {
+						return self.getTemplate({
+							name: 'ring_group_editor_result',
+							data: entity,
+							submodule: 'groups'
+						});
+					}).join(''));
+				} else {
+					$scroll
+						.html('<div class="rg-picker-message"></div>')
+						.find('.rg-picker-message').text(i18n.callflows.ringGroupEditor.noResults);
+				}
+
+				if (truncated) {
+					$scroll
+						.append('<div class="rg-picker-message rg-picker-more"></div>')
+						.find('.rg-picker-more').text(i18n.callflows.ringGroupEditor.keepTyping);
+				}
+
+				// rebuilt from scratch every time, so it always opens scrolled to the top
+				$results.empty().append($scroll).removeClass('rg-hidden');
+				$picker.addClass('rg-picker-open');
+			};
+
+			var addMember = function(entity) {
+				$members.append(renderMember(entity, defaultDelay, defaultTimeout));
+				refreshState();
+			};
+
+			// same rule the legacy dialogs enforced: a device whose owner is already a
+			// member, or a user who already has member devices, offers to drop the other
+			var addWithConflictCheck = function(entity) {
+				var conflicts = [],
+					message;
+
+				if (entity.endpoint_type === 'device' && entity.owner_id) {
+					message = i18n.oldCallflows.the_owner_of_this_device_is_already;
+					$('.rg-member', $editor).each(function() {
+						if ($(this).data('id') === entity.owner_id) {
+							conflicts.push(this);
 						}
-					}, false);
-				},
-				filteredDevices: function(callback) {
-					self.groupsRequestDeviceList({
-						success: function(data) {
-							callback(null, data);
-						}
-					}, true);
-				},
-				unfilteredGroups: function(callback) {
-					self.groupsGroupList(function(data) {
-						callback(null, data);
-					}, false);
-				},
-				filteredGroups: function(callback) {
-					self.groupsGroupList(function(data) {
-						callback(null, data);
-					}, true);
-				},
-				users: function(callback) {
-					self.groupsRequestUserList({
-						success: function(data) {
-							callback(null, data);
+					});
+				} else if (entity.endpoint_type === 'user') {
+					message = i18n.oldCallflows.this_user_has_already_some_devices;
+					$('.rg-member', $editor).each(function() {
+						if ($(this).data('owner_id') === entity.id) {
+							conflicts.push(this);
 						}
 					});
 				}
-			}, function(err, results) {
-				
-				if (err) {
-					console.error('Error occurred while fetching data:', err);
+
+				if (!conflicts.length) {
+					addMember(entity);
+					renderResults();
 					return;
 				}
 
-				var popup,
-					popup_html,
-					endpoints = node.getMetadata('endpoints'),
-					selected_endpoints = {},
-					unselected_endpoints = [],
-					unselected_groups = [],
-					unselected_filtered_groups = [],
-					unselected_devices = [],
-					unselected_filtered_devices = [],
-					unselected_users = [];
-					unfilteredDevices = results.unfilteredDevices,
-					filteredDevices = results.filteredDevices,
-					unfilteredGroups = results.unfilteredGroups,
-					filteredGroups = results.filteredGroups,
-					users = results.users;
-
-				if (endpoints) {
-					// We need to translate the endpoints to prevent nasty O(N^2) time complexities,
-					// we also need to clone to prevent managing of objects
-					$.each($.extend(true, {}, endpoints), function(i, obj) {
-						obj.name = 'Undefined Device';
-						selected_endpoints[obj.id] = obj;
-					});
-				}
-
-				// populate unselected_devices without the filter
-				$.each(unfilteredDevices, function(i, obj) {
-					obj.endpoint_type = 'device';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'device';
-						selected_endpoints[obj.id].owner_id = obj.owner_id;
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						unselected_devices.push(obj);
-					}
+				monster.ui.confirm(message, function() {
+					$(conflicts).remove();
+					addMember(entity);
+					renderResults();
 				});
+			};
 
-				unselected_devices = _.sortBy(unselected_devices, 'name');
+			// ---- member picker ------------------------------------------------
 
-				// populate unselected_filtered_devices with the filter
-				$.each(filteredDevices, function(i, obj) {
-					obj.endpoint_type = 'device';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'device';
-						selected_endpoints[obj.id].owner_id = obj.owner_id;
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						unselected_filtered_devices.push(obj);
-					}
-				});
-
-				unselected_filtered_devices = _.sortBy(unselected_filtered_devices, 'name');
-
-				// populate unselected groups without filter
-				$.each(unfilteredGroups, function(i, obj) {
-					obj.endpoint_type = 'group';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'group';
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						unselected_groups.push(obj);
-					}
-				});
-
-				unselected_groups = _.sortBy(unselected_groups, 'name');
-
-				// populate unselected groups with filter
-				$.each(filteredGroups, function(i, obj) {
-					obj.endpoint_type = 'group';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'group';
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						unselected_filtered_groups.push(obj);
-					}
-				});
-
-				unselected_filtered_groups = _.sortBy(unselected_filtered_groups, 'name');
-
-				// populate unselected users
-				$.each(users, function(i, obj) {
-					obj.name = obj.first_name + ' ' + obj.last_name;
-					obj.endpoint_type = 'user';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'user';
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						unselected_users.push(obj);
-					}
-				});
-
-				unselected_users = _.sortBy(unselected_users, 'name');
-
-				popup_html = $(self.getTemplate({
-					name: 'page_group_dialog',
-					data: {
-						form: {
-							name: node.getMetadata('name') || '',
-							audio: node.getMetadata('audio') || 'one-way'
-						},
-						miscSettings: miscSettings
-					},
-					submodule: 'groups'
-				}));
-
-				// append unselected groups without filter
-				$.each(unselected_groups, function() {
-					$('#groups_pane .connect.left', popup_html)
-						.append($(self.getTemplate({
-							name: 'page_group_element',
-							data: this,
-							submodule: 'groups'
-						})));
-				});
-
-				// append unselected groups with filter
-				$.each(unselected_filtered_groups, function() {
-					$('#personal_ring_groups_pane .connect.left', popup_html)
-						.append($(self.getTemplate({
-							name: 'page_group_element',
-							data: this,
-							submodule: 'groups'
-						})));
+			$editor
+				.on('focusin', '.rg-search-input', function() {
+					renderResults();
 				})
+				// changing the type must not pop the list open by itself - only refresh it
+				// when the user already has it open
+				.on('change', '.rg-category', function() {
+					if (!$results.hasClass('rg-hidden')) {
+						renderResults();
+					}
+				})
+				.on('input', '.rg-search-input', _.debounce(function() {
+					$('.rg-search-clear', $editor).toggleClass('rg-hidden', $search.val() === '');
+					renderResults();
+				}, 150))
+				.on('click', '.rg-search-clear', function() {
+					$search.val('').focus();
+					$(this).addClass('rg-hidden');
+					renderResults();
+				})
+				.on('click', '.rg-result', function() {
+					var entity = _.find(catalogue, { id: $(this).data('id') });
 
-				// append unselected devices without filter
-				$.each(unselected_devices, function() {
-					$('#devices_pane .connect.left', popup_html)
-						.append($(self.getTemplate({
-							name: 'page_group_element',
-							data: this,
-							submodule: 'groups'
-						})));
-				});
-
-				// append unselected devices with filter
-				$.each(unselected_filtered_devices, function() {
-					$('#phone_only_devices_pane .connect.left', popup_html)
-						.append($(self.getTemplate({
-							name: 'page_group_element',
-							data: this,
-							submodule: 'groups'
-						})));
-				});
-
-				$.each(unselected_users, function() {
-					$('#users_pane .connect.left', popup_html)
-						.append($(self.getTemplate({
-							name: 'page_group_element',
-							data: this,
-							submodule: 'groups'
-						})));
-				});
-
-				$.each(selected_endpoints, function() {
-					//Check if user/device exists.
-					if (this.endpoint_type) {
-						$('.connect.right', popup_html)
-							.append($(self.getTemplate({
-								name: 'page_group_element',
-								data: this,
-								submodule: 'groups'
-							})));
+					if (entity) {
+						addWithConflictCheck(entity);
+					}
+				})
+				.on('keydown', '.rg-search-input', function(e) {
+					// escape closes the picker rather than the whole dialog
+					if (e.which === 27) {
+						e.stopPropagation();
+						closeResults();
+					}
+				})
+				.on('click', function(e) {
+					if (!$(e.target).closest('.rg-picker').length) {
+						closeResults();
 					}
 				});
 
-				$('#name', popup_html).bind('keyup blur change', function() {
-					$('.column.right .title', popup_html).html('Page Group - ' + $(this).val());
-				});
+			// ---- members --------------------------------------------------------
 
-				// Listen for change events on the dropdown
-				$('#settings-dropdown', popup_html).change(function() {
-					// Hide all pane contents
-					$('.pane_content', popup_html).hide();
+			$editor
+				.on('click', '.rg-remove', function() {
+					$(this).closest('.rg-member').remove();
+					refreshState();
 
-					// Reset Search field
-					$('.searchfield', popup_html).val('');
-					$('.column.left li', popup_html).show();
-
-					// Get the selected value from the dropdown
-					var selectedValue = $(this).val();
-
-					// Show the appropriate pane based on the selected value
-					if (selectedValue === 'users_pane') {
-						$('#users_pane', popup_html).show();
-					} else if (selectedValue === 'devices_pane') {
-						$('#devices_pane', popup_html).show();
-					} else if (selectedValue === 'phone_only_devices_pane') {
-						$('#phone_only_devices_pane', popup_html).show();
-					} else if (selectedValue === 'groups_pane') {
-						$('#groups_pane', popup_html).show();
-					} else if (selectedValue === 'personal_ring_groups_pane') {
-						$('#personal_ring_groups_pane', popup_html).show();
+					if (!$results.hasClass('rg-hidden')) {
+						renderResults();
 					}
+				})
+				.on('input', '.rg-name', function() {
+					refreshState();
 				});
 
-				// Trigger change event on page load to show the first pane
-				$('#settings-dropdown', popup_html).trigger('change');
+			return {
+				refreshState: refreshState,
 
-				$('.searchsubmit2', popup_html).click(function() {
-					$('.searchfield', popup_html).val('');
-					$('.column li', popup_html).show();
-				});
+				renderMembers: function(members) {
+					$members.html(_.map(members, function(member) {
+						return renderMember(member, member.delay, member.timeout);
+					}).join(''));
+				},
 
-				$('#devices_pane .searchfield', popup_html).keyup(function() {
-					$('#devices_pane .column.left li').each(function() {
-						if ($('.item_name', $(this)).html().toLowerCase().indexOf($('#devices_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-							$(this).hide();
-						} else {
-							$(this).show();
-						}
+				// left to the caller so it runs once the dialog has the editor in the
+				// document, exactly as it did before this was shared
+				initSortable: function() {
+					$members.sortable({
+						items: '> .rg-member',
+						handle: '.rg-handle',
+						axis: 'y',
+						tolerance: 'pointer',
+						placeholder: 'rg-placeholder',
+						forcePlaceholderSize: true
 					});
-				});
-
-				$('#phone_only_devices_pane .searchfield', popup_html).keyup(function() {
-					$('#phone_only_devices_pane .column.left li').each(function() {
-						if ($('.item_name', $(this)).html().toLowerCase().indexOf($('#phone_only_devices_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-							$(this).hide();
-						} else {
-							$(this).show();
-						}
-					});
-				});
-
-				$('#groups_pane .searchfield', popup_html).keyup(function() {
-					$('#groups_pane .column.left li').each(function() {
-						if ($('.item_name', $(this)).html().toLowerCase().indexOf($('#groups_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-							$(this).hide();
-						} else {
-							$(this).show();
-						}
-					});
-				});
-
-				$('#personal_ring_groups_pane .searchfield', popup_html).keyup(function() {
-					$('#personal_ring_groups_pane .column.left li').each(function() {
-						if ($('.item_name', $(this)).html().toLowerCase().indexOf($('#personal_ring_groups_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-							$(this).hide();
-						} else {
-							$(this).show();
-						}
-					});
-				});
-
-				$('#users_pane .searchfield', popup_html).keyup(function() {
-					$('#users_pane .column.left li').each(function() {
-						if ($('.item_name', $(this)).html().toLowerCase().indexOf($('#users_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-							$(this).hide();
-						} else {
-							$(this).show();
-						}
-					});
-				});
-
-				if ($.isEmptyObject(selected_endpoints)) {
-					$('.column.right .connect', popup_html).addClass('no_element');
-				} else {
-					$('.column.right .connect', popup_html).removeClass('no_element');
 				}
-
-				$('.column.left .options', popup_html).hide();
-				$('.column.left .actions', popup_html).hide();
-
-				$('.options .option.delay', popup_html).bind('keyup', function() {
-					$(this).parents('li').data('delay', $(this).val());
-				});
-
-				$('.options .option.timeout', popup_html).bind('keyup', function() {
-					$(this).parents('li').data('timeout', $(this).val());
-				});
-
-				$('#save_ring_group', popup_html).click(function() {
-					var name = $('#name', popup_html).val();
-					var audio = $('#audio', popup_html).val();
-
-					endpoints = [];
-
-					$('.right .connect li', popup_html).each(function() {
-						var item_data = $(this).data();
-						delete item_data.owner_id;
-						endpoints.push(item_data);
-					});
-
-					node.setMetadata('endpoints', endpoints);
-					node.setMetadata('name', name);
-					node.setMetadata('audio', audio);
-					node.caption = name;
-
-					popup.dialog('close');
-				});
-
-				popup = monster.ui.dialog(popup_html, {
-					title: self.i18n.active().oldCallflows.page_group_title,
-					beforeClose: function() {
-						if (typeof callback === 'function') {
-							callback();
-						}
-					}
-				});
-
-				// $('.scrollable', popup).jScrollPane({
-				// 	horizontalDragMinWidth: 0,
-				// 	horizontalDragMaxWidth: 0
-				// });
-
-				$('.connect', popup).sortable({
-					connectWith: $('.connect.right', popup),
-					zIndex: 2000,
-					helper: 'clone',
-					appendTo: $('.wrapper', popup),
-					scroll: false,
-					tolerance: 'pointer',
-					receive: function(ev, ui) {
-						var data = ui.item[0].dataset,
-							list_li = [],
-							confirm_text;
-
-						if (data.endpoint_type === 'device') {
-							confirm_text = self.i18n.active().oldCallflows.the_owner_of_this_device_is_already;
-							$('.connect.right li', popup_html).each(function() {
-								if ($(this).data('id') === data.owner_id) {
-									list_li.push($(this));
-								}
-							});
-						} else if (data.endpoint_type === 'user') {
-							confirm_text = self.i18n.active().oldCallflows.this_user_has_already_some_devices;
-							$('.connect.right li', popup_html).each(function() {
-								if ($(this).data('owner_id') === data.id) {
-									list_li.push($(this));
-								}
-							});
-						}
-
-						if (list_li.length > 0) {
-							monster.ui.confirm(confirm_text,
-								function() {
-									$.each(list_li, function() {
-										remove_element(this);
-									});
-								},
-								function() {
-									remove_element(ui.item);
-								}
-							);
-						}
-
-						if ($(this).hasClass('right')) {
-							$('.options', ui.item).show();
-							$('.actions', ui.item).show();
-							//$('.item_name', ui.item).addClass('right');
-							$('.column.right .connect', popup).removeClass('no_element');
-						}
-					}
-				});
-
-				$(popup_html).delegate('.trash', 'click', function() {
-					var $parent_li = $(this).parents('li').first();
-					remove_element($parent_li);
-				});
-
-				$('.pane_content', popup_html).hide();
-				
-				// set the default tab when loaded
-				if (miscSettings.filterRingGroupLists) {
-					$('#personal_ring_groups_pane', popup_html).show();
-				} else {
-					$('#users_pane', popup_html).show();
-				}
-
-				var remove_element = function(li) {
-					var $parent_li = li;
-					var data = $parent_li.data();
-					data.name = jQuery.trim($('.item_name', $parent_li).html());
-					$('#' + data.endpoint_type + 's_pane .connect.left', popup_html)
-						.append($(self.getTemplate({
-							name: 'page_group_element',
-							data: data,
-							submodule: 'groups'
-						})));
-					$parent_li.remove();
-
-					if ($('.connect.right li', popup_html).size() === 0) {
-						$('.column.right .connect', popup).addClass('no_element');
-					}
-
-					if (data.name.toLowerCase().indexOf($('#' + data.endpoint_type + 's_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-						$('#' + data.id, popup_html).hide();
-					}
-				};
-
-				// enable or disable the save button based on the dropdown value
-				function toggleSaveButton() {
-    				var ulElement = document.querySelector('ul.connect.right.ui-sortable'),
-    					numberOfItems = ulElement.querySelectorAll('li.sortable_li').length,
-						groupName = document.querySelector('#name').value;
-
-					if (numberOfItems > 0 && groupName != '') {
-						$('#save_ring_group', popup_html).prop('disabled', false);
-					} else {
-						$('#save_ring_group', popup_html).prop('disabled', true);
-					}
-				}
-
-				toggleSaveButton();
-
-				// monitor for changes to the selected column
-				var observer = new MutationObserver(toggleSaveButton),
-					selectedColumn = popup.find('.right').get(0),
-					config = { childList: true, subtree: true };
-
-				observer.observe(selectedColumn, config);
-
-				popup.on('dialogclose', function() {
-					observer.disconnect();
-				});
-			});
+			};
 		},
 
 		groupsEditRingGroup: function(node, callback) {
 			var self = this,
+				i18n = self.i18n.active(),
 				default_timeout = '20',
 				default_delay = '0';
 
-			monster.parallel({
-				unfilteredDevices: function(callback) {
-					self.groupsRequestDeviceList({
-						success: function(data) {
-							callback(null, data);
-						}
-					}, false);
-				},
-				filteredDevices: function(callback) {
-					self.groupsRequestDeviceList({
-						success: function(data) {
-							callback(null, data);
-						}
-					}, true);
-				},
-				unfilteredGroups: function(callback) {
-					self.groupsGroupList(function(data) {
-						callback(null, data);
-					}, false);
-				},
-				filteredGroups: function(callback) {
-					self.groupsGroupList(function(data) {
-						callback(null, data);
-					}, true);
-				},
-				users: function(callback) {
-					self.groupsRequestUserList({
-						success: function(data) {
-							callback(null, data);
-						}
-					});
-				},
-				media: function(callback) {
-					self.groupsMediaList(function(data) {
-						callback(null, data);
-					});
-				}
-			}, function(err, results) {
-
-				if (err) {
-					console.error('Error occurred while fetching data:', err);
-					return;
-				}
-
+			self.groupsLoadEndpointCatalogue(node, {}, function(data) {
 				var popup,
-					popup_html,
-					endpoints = node.getMetadata('endpoints'),
-					selected_endpoints = {},
-					unselected_endpoints = [],
-					unselected_groups = [],
-					unselected_filtered_groups = [],
-					unselected_devices = [],
-					unselected_filtered_devices = [],
-					unselected_users = [],
-					unfilteredDevices = results.unfilteredDevices,
-					filteredDevices = results.filteredDevices,
-					unfilteredGroups = results.unfilteredGroups,
-					filteredGroups = results.filteredGroups,
-					users = results.users,
-					media = results.media;
-
-				if (endpoints) {
-					// Translate & clone endpoints to avoid O(N^2) and side-effects
-					$.each($.extend(true, {}, endpoints), function(i, obj) {
-						obj.name = self.i18n.active().oldCallflows.undefined_device;
-						selected_endpoints[obj.id] = obj;
-					});
-				}
-
-				// populate unselected_devices without the filter
-				$.each(unfilteredDevices, function(i, obj) {
-					obj.endpoint_type = 'device';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'device';
-						selected_endpoints[obj.id].owner_id = obj.owner_id;
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						obj.delay = default_delay;
-						obj.timeout = default_timeout;
-						unselected_devices.push(obj);
-					}
-				});
-
-				unselected_devices = _.sortBy(unselected_devices, 'name');
-
-				// populate unselected_filtered_devices with the filter
-				$.each(filteredDevices, function(i, obj) {
-					obj.endpoint_type = 'device';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'device';
-						selected_endpoints[obj.id].owner_id = obj.owner_id;
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						obj.delay = default_delay;
-						obj.timeout = default_timeout;
-						unselected_filtered_devices.push(obj);
-					}
-				});
-
-				unselected_filtered_devices = _.sortBy(unselected_filtered_devices, 'name');
-
-				// populate unselected groups without filter
-				$.each(unfilteredGroups, function(i, obj) {
-					obj.endpoint_type = 'group';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'group';
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						obj.delay = default_delay;
-						obj.timeout = default_timeout;
-						unselected_groups.push(obj);
-					}
-				});
-
-				unselected_groups = _.sortBy(unselected_groups, 'name');
-
-				// populate unselected groups with filter
-				$.each(filteredGroups, function(i, obj) {
-					obj.endpoint_type = 'group';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'group';
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						obj.delay = default_delay;
-						obj.timeout = default_timeout;
-						unselected_filtered_groups.push(obj);
-					}
-				});
-
-				unselected_filtered_groups = _.sortBy(unselected_filtered_groups, 'name');
-
-				// populate unselected users
-				$.each(users, function(i, obj) {
-					obj.name = obj.first_name + ' ' + obj.last_name;
-					obj.endpoint_type = 'user';
-					if (obj.id in selected_endpoints) {
-						selected_endpoints[obj.id].endpoint_type = 'user';
-						selected_endpoints[obj.id].name = obj.name;
-					} else {
-						obj.delay = default_delay;
-						obj.timeout = default_timeout;
-						unselected_users.push(obj);
-					}
-				});
-
-				unselected_users = _.sortBy(unselected_users, 'name');
-
-				// process media list
-				var media_array = media.sort(function(a, b) {
-					return a.name.toLowerCase() > b.name.toLowerCase() ? 1 : -1;
-				}),
-				mediaId = node.getMetadata('ringback') || 'default',
-				isShoutcast = mediaId.indexOf('://') >= 0 && mediaId !== 'silence_stream://300000',
-				strategy = node.getMetadata('strategy');
-
-				popup_html = $(self.getTemplate({
-					name: 'ring_group_dialog',
-					data: {
-						form: {
-							name: node.getMetadata('name') || '',
-							strategy: {
-								items: [
-									{
-										id: 'simultaneous',
-										name: self.i18n.active().oldCallflows.at_the_same_time
-									},
-									{
-										id: 'single',
-										name: self.i18n.active().oldCallflows.in_order
-									}
-								],
-								selected: node.getMetadata('strategy') || 'simultaneous'
+					mediaId = node.getMetadata('ringback') || 'default',
+					isShoutcast = mediaId.indexOf('://') >= 0 && mediaId !== 'silence_stream://300000',
+					strategy = node.getMetadata('strategy') || 'simultaneous',
+					$editor = $(self.getTemplate({
+						name: 'ring_group_editor',
+						data: {
+							form: {
+								name: node.getMetadata('name') || '',
+								repeats: node.getMetadata('repeats') || 1,
+								strategy: {
+									selected: strategy,
+									items: [
+										{ id: 'simultaneous', name: i18n.oldCallflows.at_the_same_time },
+										{ id: 'single', name: i18n.oldCallflows.in_order }
+									]
+								},
+								ringback: {
+									selected: isShoutcast ? 'shoutcast_url' : mediaId,
+									isShoutcast: isShoutcast,
+									shoutcastValue: isShoutcast ? mediaId : '',
+									items: $.merge([
+										{ id: 'default', name: i18n.oldCallflows.default, class: 'uneditable' },
+										{ id: 'silence_stream://300000', name: i18n.oldCallflows.silence, class: 'uneditable' },
+										{ id: 'shoutcast_url', name: i18n.callflows.media.shoutcastURL, class: 'uneditable' }
+									], data.media)
+								}
 							},
-							timeout: node.getMetadata('timeout') || '30',
-							repeats: node.getMetadata('repeats') || 1,
-							ringback: {
-								items: $.merge([
-									{
-										id: 'default',
-										name: self.i18n.active().oldCallflows.default,
-										class: 'uneditable'
-									},
-									{
-										id: 'silence_stream://300000',
-										name: self.i18n.active().oldCallflows.silence,
-										class: 'uneditable'
-									},
-									{
-										id: 'shoutcast_url',
-										name: self.i18n.active().callflows.media.shoutcastURL,
-										class: 'uneditable'
-									}
-								], media_array),
-								selected: isShoutcast ? 'shoutcast_url' : mediaId,
-								shoutcastValue: mediaId
-							}
+							miscSettings: miscSettings
 						},
-						miscSettings: miscSettings
-					},
-					submodule: 'groups'
-				}));
-
-				// performance improvement, batch-render each pane 
-				function renderListHtml(list) {
-					var html = '';
-					$.each(list, function() {
-						html += self.getTemplate({
-							name: 'ring_group_element',
-							data: this,
-							submodule: 'groups'
-						});
+						submodule: 'groups'
+					})),
+					editor = self.groupsBindGroupEditor({
+						$editor: $editor,
+						catalogue: data.catalogue,
+						defaultDelay: default_delay,
+						defaultTimeout: default_timeout,
+						removeTitle: i18n.callflows.ringGroupEditor.remove
 					});
-					return html;
-				}
 
-				// left panes
-				$('#groups_pane .connect.left', popup_html).html(renderListHtml(unselected_groups));
-				$('#personal_ring_groups_pane .connect.left', popup_html).html(renderListHtml(unselected_filtered_groups));
-				$('#devices_pane .connect.left', popup_html).html(renderListHtml(unselected_devices));
-				$('#phone_only_devices_pane .connect.left', popup_html).html(renderListHtml(unselected_filtered_devices));
-				$('#users_pane .connect.left', popup_html).html(renderListHtml(unselected_users));
+				var toPositiveInt = function(value, fallback) {
+					var parsed = parseInt(value, 10);
 
-				$('.column.left .options', popup_html).hide();
-				$('.column.left .actions', popup_html).hide();
+					return (isNaN(parsed) || parsed < 0) ? parseInt(fallback, 10) : parsed;
+				};
 
-				// right (selected) pane
-				(function() {
-					var html = '';
-					$.each(selected_endpoints, function() {
-						// check if user/device exists.
-						if (this.endpoint_type) {
-							html += self.getTemplate({
-								name: 'ring_group_element',
-								data: this,
-								submodule: 'groups'
-							});
-						}
-					});
-					$('.connect.right', popup_html).html(html);
-				})();
+				var refreshRingbackControls = function() {
+					var isShoutcastSelected = $('.rg-ringback', $editor).val() === 'shoutcast_url';
 
-				// hide delay column if ring strategy is set to 'In order'
-				if (strategy === 'single') {
-					$('.options .option.delay', popup_html).hide();
-				}
+					$('.rg-shoutcast-field', $editor).toggleClass('rg-hidden', !isShoutcastSelected);
+					$('.rg-media-edit', $editor).toggleClass('rg-hidden', $('.rg-ringback option:selected', $editor).hasClass('uneditable'));
+				};
 
-				$('#name', popup_html).bind('keyup blur change', function() {
-					$('.column.right .title', popup_html).html(self.i18n.active().oldCallflows.ring_group_val + $(this).val());
+				// ---- settings -------------------------------------------------------
+
+				$('.rg-strategy', $editor).on('change', function() {
+					$('.rg-members', $editor).toggleClass('rg-no-delay', $(this).val() === 'single');
 				});
 
-				$('#ringback', popup_html).change(function(e) {
-					var val = $(this).val(),
-						isShoutcast = val === 'shoutcast_url';
-
-					popup_html.find('.shoutcast-div').toggleClass('hidden', !isShoutcast).find('input').val('');
-
-					if ($(this).find('option:selected').hasClass('uneditable')) {
-						$('.media_action[data-action="edit"]', popup_html).hide();
-					} else {
-						$('.media_action[data-action="edit"]', popup_html).show();
+				$('.rg-ringback', $editor).on('change', function() {
+					if ($(this).val() !== 'shoutcast_url') {
+						$('.rg-shoutcast-url', $editor).val('');
 					}
+
+					refreshRingbackControls();
 				});
 
-				$('.media_action', popup_html).click(function(e) {
+				$('.rg-media-action', $editor).on('click', function() {
 					var isCreation = $(this).data('action') === 'create',
-						mediaData = isCreation ? {} : { id: $('#ringback', popup_html).val() };
+						mediaData = isCreation ? {} : { id: $('.rg-ringback', $editor).val() };
 
 					monster.pub('callflows.media.editPopup', {
 						data: mediaData,
 						callback: function(_mediaData) {
-							if (_mediaData) {
-								if (isCreation) {
-									$('#ringback', popup_html).append('<option value="' + _mediaData.id + '">' + _mediaData.name + '</option>');
-								} else {
-									$('#ringback option[value="' + _mediaData.id + '"]', popup_html).text(_mediaData.name);
-								}
-								$('#ringback', popup_html).val(_mediaData.id);
-							}
-						}
-					});
-				});
-
-				// listen for change events on the dropdown
-				$('#settings-dropdown', popup_html).change(function() {
-					// hide all pane contents
-					$('.pane_content', popup_html).hide();
-
-					// reset Search field
-					$('.searchfield', popup_html).val('');
-					$('.column.left li', popup_html).show();
-
-					// get the selected value from the dropdown
-					var selectedValue = $(this).val();
-
-					// show the appropriate pane based on the selected value
-					if (selectedValue === 'users_pane') {
-						$('#users_pane', popup_html).show();
-					} else if (selectedValue === 'devices_pane') {
-						$('#devices_pane', popup_html).show();
-					} else if (selectedValue === 'phone_only_devices_pane') {
-						$('#phone_only_devices_pane', popup_html).show();
-					} else if (selectedValue === 'groups_pane') {
-						$('#groups_pane', popup_html).show();
-					} else if (selectedValue === 'personal_ring_groups_pane') {
-						$('#personal_ring_groups_pane', popup_html).show();
-					}
-				});
-
-				// trigger change event on page load to show the first pane
-				$('#settings-dropdown', popup_html).trigger('change');
-
-				$('.searchsubmit2', popup_html).click(function() {
-					$('.searchfield', popup_html).val('');
-					$('.column li', popup_html).show();
-				});
-			
-				// improved search function
-				(function () {
-					function debounce(fn, wait) {
-						var t; return function () { clearTimeout(t); var a=arguments, c=this; t=setTimeout(function(){ fn.apply(c,a); }, wait); };
-					}
-
-					$(popup_html)
-						.off('input.fastSearch')
-						.on('input.fastSearch', '.pane_content .searchfield', debounce(function () {
-							var $pane  = $(this).closest('.pane_content');
-							var $items = $('.column.left li', $pane);
-							var q = this.value.trim().toLowerCase();
-
-							if (q.length < 2) { // 2 character minimum
-								$items.show();
+							if (!_mediaData) {
 								return;
 							}
 
-							$items.each(function () {
-								var nameLower = this._nameLower || (this._nameLower = ($('.item_name', this).text() || '').toLowerCase());
-								$(this).toggle(nameLower.indexOf(q) !== -1);
-							});
-						}, 200)); // 200ms debounce
-				})();
-				
-				$('.options .option.delay', popup_html).bind('keyup', function() {
-					$(this).parents('li').data('delay', $(this).val());
-				});
+							var $ringback = $('.rg-ringback', $editor);
 
-				$('.options .option.timeout', popup_html).bind('keyup', function() {
-					$(this).parents('li').data('timeout', $(this).val());
-				});
-
-				$('#strategy', popup_html).bind('change', function() {
-					var strategy = $(this).val(),
-						$delay = $('.options .option.delay', popup_html);
-						$delayTitle = $('.options .delay_title', popup_html);
-
-					if (strategy === 'single') {
-						$delay.hide();
-						$delayTitle.hide();
-					} else {
-						$delay.show();
-						$delayTitle.show();
-					}
-				});
-
-				$('#save_ring_group', popup_html).click(function() {
-					var name = $('#name', popup_html).val(),
-						global_timeout = 0,
-						strategy = $('#strategy', popup_html).val(),
-						ringback = $('#ringback', popup_html).val(),
-						repeats = $('#repeats', popup_html).val(),
-						shoutcastValue = $('.shoutcast-url-input', popup_html).val();
-
-					if (ringback === 'shoutcast_url') {
-						ringback = shoutcastValue;
-					}
-
-					endpoints = [];
-
-					if (strategy === 'simultaneous') {
-						var computeTimeout = function(delay, local_timeout, global_timeout) {
-							var duration = delay + local_timeout;
-
-							if (duration > global_timeout) {
-								global_timeout = duration;
+							if (isCreation) {
+								$ringback.append($('<option/>', { value: _mediaData.id, text: _mediaData.name }));
+							} else {
+								$ringback.find('option[value="' + _mediaData.id + '"]').text(_mediaData.name);
 							}
 
-							return global_timeout;
-						};
-					} else {
-						var computeTimeout = function(delay, local_timeout, global_timeout) {
-							global_timeout += local_timeout;
-
-							return global_timeout;
-						};
-					}
-
-					$('.right .connect li', popup_html).each(function() {
-						var item_data = $(this).data();
-
-						if (strategy === 'single') {
-							delete item_data.delay;
+							$ringback.val(_mediaData.id).trigger('chosen:updated');
+							refreshRingbackControls();
 						}
-						delete item_data.owner_id;
-						endpoints.push(item_data);
-						global_timeout = computeTimeout(parseFloat(item_data.delay), parseFloat(item_data.timeout), global_timeout);
 					});
+				});
+
+				$('.rg-repeats', $editor).on('change', function() {
+					var repeats = parseInt($(this).val(), 10);
+
+					if (isNaN(repeats) || repeats < 1 || repeats > 99) {
+						$(this).val(1);
+						monster.ui.alert('warning', i18n.oldCallflows.ring_group_attempts_per_member_invalid);
+					}
+				});
+
+				// ---- save -----------------------------------------------------------
+
+				$('.rg-save', $editor).on('click', function() {
+					var name = $.trim($('.rg-name', $editor).val()),
+						savedStrategy = $('.rg-strategy', $editor).val(),
+						ringback = $('.rg-ringback', $editor).val(),
+						repeats = toPositiveInt($('.rg-repeats', $editor).val(), 1),
+						endpoints = [],
+						global_timeout = 0;
+
+					if (ringback === 'shoutcast_url') {
+						ringback = $.trim($('.rg-shoutcast-url', $editor).val());
+					}
 
 					if (repeats < 1) {
 						repeats = 1;
 					}
 
+					$('.rg-member', $editor).each(function() {
+						var $row = $(this),
+							delay = toPositiveInt($('.rg-delay', $row).val(), default_delay),
+							timeout = toPositiveInt($('.rg-timeout', $row).val(), default_timeout),
+							endpoint = {
+								id: $row.data('id'),
+								endpoint_type: $row.data('endpoint_type'),
+								timeout: timeout
+							};
+
+						if (savedStrategy === 'single') {
+							global_timeout += timeout;
+						} else {
+							endpoint.delay = delay;
+							global_timeout = Math.max(global_timeout, delay + timeout);
+						}
+
+						endpoints.push(endpoint);
+					});
+
 					node.setMetadata('endpoints', endpoints);
 					node.setMetadata('name', name);
-					node.setMetadata('strategy', strategy);
+					node.setMetadata('strategy', savedStrategy);
 					node.setMetadata('timeout', global_timeout);
 					node.setMetadata('repeats', repeats);
+
 					if (ringback === 'default') {
-						node.deleteMetadata('ringback', ringback);
+						node.deleteMetadata('ringback');
 					} else {
 						node.setMetadata('ringback', ringback);
 					}
@@ -2220,10 +1655,28 @@ define(function(require) {
 					popup.dialog('close');
 				});
 
-				monster.ui.tooltips(popup_html);
+				// ---- initial state --------------------------------------------------
 
-				popup = monster.ui.dialog(popup_html, {
-					title: self.i18n.active().oldCallflows.ring_group,
+				editor.renderMembers(data.members);
+
+				if (strategy === 'single') {
+					$('.rg-members', $editor).addClass('rg-no-delay');
+				}
+
+				if (data.staleCount > 0) {
+					$('.rg-notice', $editor)
+						.text(i18n.oldCallflows.ring_group_removed_members.replace('{{count}}', data.staleCount))
+						.removeClass('rg-hidden');
+				}
+
+				refreshRingbackControls();
+				editor.refreshState();
+
+				popup = monster.ui.dialog($editor, {
+					title: i18n.oldCallflows.ring_group,
+					// the picker panel is absolutely positioned, a scrolling dialog body
+					// would clip it
+					autoScroll: false,
 					beforeClose: function() {
 						if (typeof callback === 'function') {
 							callback();
@@ -2231,140 +1684,105 @@ define(function(require) {
 					}
 				});
 
-				$('.connect', popup).sortable({
-					items: '> li.sortable_li:visible', // only visible items participate
-					connectWith: $('.connect.right', popup),
-					zIndex: 2000,
-					helper: 'clone',
-					appendTo: $('.wrapper', popup),
-					scroll: false,
-					tolerance: 'pointer',
-					receive: function(ev, ui) {
-						var data = ui.item[0].dataset,
-							list_li = [],
-							confirm_text;
-
-						if (data.endpoint_type === 'device') {
-							confirm_text = self.i18n.active().oldCallflows.the_owner_of_this_device_is_already;
-							$('.connect.right li', popup_html).each(function() {
-								if ($(this).data('id') === data.owner_id) {
-									list_li.push($(this));
-								}
-							});
-						} else if (data.endpoint_type === 'user') {
-							confirm_text = self.i18n.active().oldCallflows.this_user_has_already_some_devices;
-							$('.connect.right li', popup_html).each(function() {
-								if ($(this).data('owner_id') === data.id) {
-									list_li.push($(this));
-								}
-							});
-						}
-
-						if (list_li.length > 0) {
-							monster.ui.confirm(confirm_text,
-								function() {
-									$.each(list_li, function() {
-										remove_element(this);
-									});
-								},
-								function() {
-									remove_element(ui.item);
-								}
-							);
-						}
-
-						if ($(this).hasClass('right')) {
-							$('.options', ui.item).show();
-							$('.actions', ui.item).show();
-							//$('.item_name', ui.item).addClass('right');
-							$('.column.right .connect', popup).removeClass('no_element');
-						}
-					}
+				// dropdowns use the app-wide Chosen widget for consistency with the other
+				// forms; ringback gets its search box, the two short lists do not
+				monster.ui.chosen($('.rg-ringback', $editor), {
+					width: '100%'
+				});
+				monster.ui.chosen($('.rg-strategy, .rg-category', $editor), {
+					width: '100%',
+					disable_search: true
 				});
 
-				$(popup_html).delegate('.trash', 'click', function() {
-					var $parent_li = $(this).parents('li').first();
-					remove_element($parent_li);
-				});
-
-				$('.pane_content', popup_html).hide();
-
-				// set the default tab when loaded
-				if (miscSettings.filterRingGroupLists) {
-					$('#personal_ring_groups_pane', popup_html).show();
-				} else {
-					$('#users_pane', popup_html).show();
-				}
-
-				if ($('#ringback option:selected').hasClass('uneditable')) {
-					$('.media_action[data-action="edit"]', popup_html).hide();
-				} else {
-					$('.media_action[data-action="edit"]', popup_html).show();
-				}
-
-				var remove_element = function(li) {
-					var $parent_li = li;
-					var data = $parent_li.data();
-					data.name = jQuery.trim($('.item_name', $parent_li).html());
-					$('#' + data.endpoint_type + 's_pane .connect.left', popup_html)
-						.append($(self.getTemplate({
-							name: 'ring_group_element',
-							data: data,
-							submodule: 'groups'
-						})));
-					$parent_li.remove();
-
-					if ($('.connect.right li', popup_html).size() === 0) {
-						$('.column.right .connect', popup).addClass('no_element');
-					}
-
-					if (data.name.toLowerCase().indexOf($('#' + data.endpoint_type + 's_pane .searchfield', popup_html).val().toLowerCase()) === -1) {
-						$('#' + data.id, popup_html).hide();
-					}
-				};
-
-				// alert for invalid ring attempts per member
-				$('#repeats', popup_html).change(function() {
-
-					repeatsValue = $('#repeats', popup_html).val();
-
-					if (repeatsValue < 1 || repeatsValue > 99) {
-						$('#repeats', popup_html).val(1);
-						monster.ui.alert('warning', self.i18n.active().oldCallflows.ring_group_attempts_per_member_invalid);
-					}
-				
-				});
-
-				// enable or disable the save button based on the dropdown value
-				function toggleSaveButton() {
-					var ulElement = document.querySelector('ul.connect.right.ui-sortable'),
-						numberOfItems = ulElement.querySelectorAll('li.sortable_li').length,
-						groupName = document.querySelector('#name').value;
-
-					if (numberOfItems > 0 && groupName != '') {
-						$('#save_ring_group', popup_html).prop('disabled', false);
-					} else {
-						$('#save_ring_group', popup_html).prop('disabled', true);
-					}
-				}
-
-				toggleSaveButton();
-
-				// monitor for changes to the selected column
-				var observer = new MutationObserver(toggleSaveButton),
-					selectedColumn = popup.find('.right').get(0),
-					config = { childList: true, subtree: true };
-
-				observer.observe(selectedColumn, config);
-
-				popup.on('dialogclose', function() {
-					observer.disconnect();
-				});
-
+				editor.initSortable();
 			});
 		},
 
-		groupsGroupList: function(callback, applyFilter) {
+		// same editor as the ring group, without the ring strategy, ringback and
+		// per member timing a page group has no use for
+		groupsEditPageGroup: function(node, callback) {
+			var self = this,
+				i18n = self.i18n.active();
+
+			self.groupsLoadEndpointCatalogue(node, { includeMedia: false }, function(data) {
+				var popup,
+					$editor = $(self.getTemplate({
+						name: 'page_group_editor',
+						data: {
+							form: {
+								name: node.getMetadata('name') || '',
+								audio: node.getMetadata('audio') || 'one-way'
+							},
+							miscSettings: miscSettings
+						},
+						submodule: 'groups'
+					})),
+					editor = self.groupsBindGroupEditor({
+						$editor: $editor,
+						catalogue: data.catalogue,
+						hideTiming: true,
+						removeTitle: i18n.callflows.pageGroupEditor.remove
+					});
+
+				// ---- save -----------------------------------------------------------
+
+				$('.rg-save', $editor).on('click', function() {
+					var name = $.trim($('.rg-name', $editor).val()),
+						audio = $('.rg-audio', $editor).val(),
+						endpoints = [];
+
+					$('.rg-member', $editor).each(function() {
+						var $row = $(this);
+
+						endpoints.push({
+							id: $row.data('id'),
+							endpoint_type: $row.data('endpoint_type')
+						});
+					});
+
+					node.setMetadata('endpoints', endpoints);
+					node.setMetadata('name', name);
+					node.setMetadata('audio', audio);
+
+					node.caption = name;
+
+					popup.dialog('close');
+				});
+
+				// ---- initial state --------------------------------------------------
+
+				editor.renderMembers(data.members);
+
+				if (data.staleCount > 0) {
+					$('.rg-notice', $editor)
+						.text(i18n.callflows.pageGroupEditor.removedMembers.replace('{{count}}', data.staleCount))
+						.removeClass('rg-hidden');
+				}
+
+				editor.refreshState();
+
+				popup = monster.ui.dialog($editor, {
+					title: i18n.oldCallflows.page_group_title,
+					// the picker panel is absolutely positioned, a scrolling dialog body
+					// would clip it
+					autoScroll: false,
+					beforeClose: function() {
+						if (typeof callback === 'function') {
+							callback();
+						}
+					}
+				});
+
+				monster.ui.chosen($('.rg-audio, .rg-category', $editor), {
+					width: '100%',
+					disable_search: true
+				});
+
+				editor.initSortable();
+			});
+		},
+
+		groupsGroupList: function(callback, applyFilter, fields) {
 			var self = this;
 
 			// this is the function to get groups within ring groups - need to add a setting to include or exclude personal groups
@@ -2378,6 +1796,12 @@ define(function(require) {
 
 			if (miscSettings.filterRingGroupLists && applyFilter) {
 				groupFilters['filter_group_type'] = 'personal';
+			}
+
+			// a sparse projection, when the caller only needs a few keys - 5.x honours it,
+			// 4.x ignores it and returns the usual summary
+			if (!_.isEmpty(fields)) {
+				groupFilters['fields'] = fields;
 			}
 
 			self.callApi({
@@ -2488,7 +1912,7 @@ define(function(require) {
 			});
 		},
 
-		groupsRequestDeviceList: function(args, applyFilter) {
+		groupsRequestDeviceList: function(args, applyFilter, skipSort) {
 			var self = this;
 
 			var deviceFilters = {
@@ -2535,11 +1959,37 @@ define(function(require) {
 					filters: deviceFilters
 				}, args.data),
 				success: function(data, status) {
-					data.data.sort((a, b) => a.name.localeCompare(b.name));
+					// localeCompare is slow enough to matter across a few thousand devices, so
+					// callers that merge these into a list they sort themselves skip it
+					if (!skipSort) {
+						data.data.sort(function(a, b) {
+							return (a.name || '').localeCompare(b.name || '');
+						});
+					}
+
 					args.hasOwnProperty('success') && args.success(data.data);
 				},
 				error: function(parsedError) {
 					args.hasOwnProperty('error') && args.error(parsedError);
+				}
+			});
+		},
+
+		// complete, unfiltered device list - used to resolve ring group members that the
+		// account level pane filters would otherwise hide (hot desks, legacy pbx, etc.)
+		groupsRequestAllDevices: function(callback) {
+			var self = this;
+
+			self.callApi({
+				resource: 'device.list',
+				data: {
+					accountId: self.accountId,
+					filters: {
+						paginate: false
+					}
+				},
+				success: function(data, status) {
+					callback(data.data);
 				}
 			});
 		},

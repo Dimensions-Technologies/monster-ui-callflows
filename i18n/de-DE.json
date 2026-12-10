@@ -15,7 +15,6 @@
 		"please_enter_a_valide_sip_code": "Bitte geben Sie einen gültigen SIP-Code ein.",
 		"this_callflow_is_outdated": "Dieser Callflow ist veraltet. Bitte speichern Sie diesen Callflow erneut",
 		"manual_presence_tip": "Manuelle Anwesenheitshilfe",
-		"user_name": "Benutzername",
 		"basic": "„Basic“",
 		"stop_call_recording": "Anrufaufzeichnung beenden",
 		"ring_group_tip": "Mehrere VoIP- oder Mobiltelefone nacheinander oder gleichzeitig anrufen",
@@ -49,7 +48,7 @@
 		"name_this_ring_group": "Diese Anrufgruppe benennen",
 		"add_callflow_label": "Callflow hinzufügen",
 		"prepend": "Voranstellen",
-		"undefined_device": "Undefiniertes Gerät",
+		"ring_group_removed_members": "{{count}} Mitglied(er) dieser Rufgruppe existieren nicht mehr und wurden aus der Liste entfernt. Zum Übernehmen speichern.",
 		"you_didnt_select": "Sie haben keine gültige Telefonnummer ausgewählt.",
 		"call_forwarding_cat": "Anrufweiterleitung",
 		"response_tip": "Einen benutzerdefinierten SIP-Fehlercode zurückgeben",
@@ -108,7 +107,6 @@
 		"invalid_number": "Ungültige Nummer!",
 		"callerid_name_prefix": "Präfix des Anrufer-ID-Namens",
 		"the_owner_of_this_device_is_already": "Der Besitzer dieses Gerätes befindet sich bereits in der Anrufgruppe. Wenn Sie dieses Gerät hinzufügen",
-		"group_name": "Gruppenname",
 		"voice_url": "Voice-URL",
 		"disable_call_forwarding": "Anrufweiterleitung deaktivieren",
 		"disa_tip": "DISA erlaubt externen Anrufern",
@@ -145,8 +143,6 @@
 		"callflow_title": "Callflow",
 		"update_call_forwarding": "Anrufweiterleitung aktualisieren",
 		"ring_group": "Rufgruppe",
-		"ring_group_val": "Rufgruppe –",
-		"device_name": "Gerätename",
 		"select_user_title": "Benutzer auswählen",
 		"receive_fax_tip": "Leitet ein Fax an einen bestimmten Benutzer weiter",
 		"prepend_tip": "Stellen Sie der Anrufer-ID einen Text voran.",
@@ -155,6 +151,25 @@
 		"start_call_recording": "Anrufaufzeichnung starten"
 	},
 	"callflows": {
+		"ringGroupEditor": {
+			"members": "Mitglieder",
+			"allTypes": "Alle Typen",
+			"searchPlaceholder": "Benutzer, Geräte und Gruppen suchen...",
+			"clearSearch": "Suche zurücksetzen",
+			"noMembers": "Noch keine Mitglieder. Suchen Sie oben, um Benutzer, Geräte oder Gruppen hinzuzufügen.",
+			"noResults": "Keine passenden Benutzer, Geräte oder Gruppen.",
+			"keepTyping": "Es werden die besten Treffer angezeigt - tippen Sie weiter, um die Liste einzugrenzen.",
+			"remove": "Aus der Rufgruppe entfernen",
+			"reorder": "Zum Umsortieren ziehen",
+			"delayUnavailable": "Eine persönliche Rufgruppe klingelt bei ihren eigenen Mitgliedern, daher kann keine Verzögerung auf sie angewendet werden.",
+			"editMedia": "Bearbeiten",
+			"createMedia": "Erstellen"
+		},
+		"pageGroupEditor": {
+			"remove": "Aus der Seitengruppe entfernen",
+			"noMembers": "Noch keine Mitglieder. Suchen Sie oben, um Benutzer, Geräte oder Gruppen hinzuzufügen.",
+			"removedMembers": "{{count}} Mitglied(er) dieser Seitengruppe existieren nicht mehr und wurden aus der Liste entfernt. Zum Übernehmen speichern."
+		},
 		"user": {
 			"email_data_content": "E-Mail-Adresse",
 			"devices": "Geräte",

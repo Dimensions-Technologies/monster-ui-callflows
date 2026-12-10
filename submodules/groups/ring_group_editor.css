@@ -1,0 +1,570 @@
+/* ===========================================================================
+   Ring group / page group editor
+
+   Shared by both dialogs: the page group editor carries this namespace too,
+   plus `callflows-page-group-editor` for anything specific to it.
+
+   Deliberately isolated from the legacy `callflows-port` / `#two_columns`
+   styling that the rest of the callflow dialogs share. Every rule below is
+   scoped to `.callflows-ring-group-editor` and every element inside it carries
+   an `rg-` prefixed class, so nothing in misc.css, groups.css, app.css or a
+   whitelabel theme can reach these elements by class name.
+
+   The layout rules that matter:
+     - rows are CSS grid with an explicit column template, never floats, so a
+       column can never overflow the row and clip the one after it
+     - the column header lives inside the scrolling box as a sticky row, so it
+       is always exactly as wide as the rows regardless of scrollbar width
+     - no ul/li and no <a> for controls, so element level rules elsewhere in
+       the app cannot apply
+   =========================================================================== */
+
+/* --- reset -------------------------------------------------------------- */
+
+.callflows-ring-group-editor,
+.callflows-ring-group-editor *,
+.callflows-ring-group-editor *::before,
+.callflows-ring-group-editor *::after {
+	box-sizing: border-box;
+}
+
+.callflows-ring-group-editor {
+	width: 600px;
+	max-width: 100%;
+	padding: 16px 20px 10px;
+	text-align: left;
+	color: #3c4043;
+	font-size: 13px;
+	line-height: 1.45;
+}
+
+.callflows-ring-group-editor div,
+.callflows-ring-group-editor span,
+.callflows-ring-group-editor label,
+.callflows-ring-group-editor input,
+.callflows-ring-group-editor select {
+	float: none;
+	margin: 0;
+	text-align: left;
+	text-shadow: none;
+}
+
+/* buttons keep their natural centred label - this selector outranks the app's
+   `*[class*='monster-button']` rule, so forcing text-align here would knock the
+   shared Save button out of alignment with every other dialog */
+.callflows-ring-group-editor button {
+	float: none;
+	margin: 0;
+}
+
+.callflows-ring-group-editor .rg-hidden {
+	display: none !important;
+}
+
+/* The icon font is declared here rather than leaning on the global
+   `.material-symbols-outlined` class: that class is a single class selector, so
+   anything in the app or a theme that sets a font on `button` at equal or higher
+   specificity wins and the ligature renders as the literal word ("close"). These
+   selectors also pin the properties that suppress ligature formation. */
+.callflows-ring-group-editor .rg-icon,
+.callflows-ring-group-editor .rg-handle,
+.callflows-ring-group-editor .rg-search-icon,
+.callflows-ring-group-editor .rg-search-clear,
+.callflows-ring-group-editor .rg-remove {
+	font-family: 'Material Symbols Outlined';
+	font-weight: normal;
+	font-style: normal;
+	font-variant: normal;
+	letter-spacing: normal;
+	text-transform: none;
+	white-space: nowrap;
+	word-wrap: normal;
+	direction: ltr;
+	-webkit-font-feature-settings: 'liga';
+	font-feature-settings: 'liga';
+	-webkit-font-smoothing: antialiased;
+}
+
+/* --- form controls ------------------------------------------------------ */
+
+/* sized and bordered to match the app's Chosen dropdowns (30px, #c0c0c9, 2px
+   radius - see css/lib/custom/chosen-add.scss) so inputs and selects line up */
+.callflows-ring-group-editor .rg-input,
+.callflows-ring-group-editor .rg-select {
+	display: block;
+	width: 100%;
+	height: 30px;
+	padding: 0 8px;
+	border: 1px solid #c0c0c9;
+	border-radius: 2px;
+	background-color: #ffffff;
+	background-image: none;
+	color: #3c4043;
+	font-family: inherit;
+	font-size: 13px;
+	line-height: 28px;
+	box-shadow: none;
+	outline: none;
+}
+
+.callflows-ring-group-editor .rg-select {
+	padding: 0 4px;
+	line-height: normal;
+}
+
+.callflows-ring-group-editor .rg-input:focus,
+.callflows-ring-group-editor .rg-select:focus {
+	border-color: #2297ff;
+}
+
+/* a field the dialog holds at a fixed value - the per member delay of a personal
+   ring group, which the strategy cannot act on */
+.callflows-ring-group-editor .rg-input:disabled {
+	border-color: #dadce0;
+	background-color: #f1f3f4;
+	color: #9aa0a6;
+	cursor: not-allowed;
+}
+
+/* ---- Chosen ------------------------------------------------------------- */
+
+/* the app styles Chosen globally; only the widths need correcting here, since
+   chosen-add.scss pins the drop to 220px */
+.callflows-ring-group-editor .chosen-container {
+	width: 100% !important;
+	font-size: 13px;
+	text-align: left;
+}
+
+.callflows-ring-group-editor .chosen-container .chosen-drop {
+	width: 100%;
+}
+
+.callflows-ring-group-editor .rg-control-inline .chosen-container {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.callflows-ring-group-editor .rg-input::placeholder {
+	color: #9aa0a6;
+}
+
+.callflows-ring-group-editor .rg-input-narrow {
+	width: 90px;
+}
+
+/* Save uses the shared `monster-button monster-button-primary` classes, styled by
+   css/lib/monster.scss - including its own [disabled] treatment - so there is
+   deliberately no button styling of our own here */
+
+.callflows-ring-group-editor .rg-link {
+	display: inline-block;
+	height: auto;
+	padding: 0;
+	border: none;
+	background: none;
+	color: #05addc;
+	font-family: inherit;
+	font-size: 13px;
+	line-height: 30px;
+	cursor: pointer;
+	outline: none;
+}
+
+.callflows-ring-group-editor .rg-link:hover {
+	text-decoration: underline;
+}
+
+/* --- settings ----------------------------------------------------------- */
+
+.callflows-ring-group-editor .rg-settings {
+	padding-bottom: 16px;
+}
+
+.callflows-ring-group-editor .rg-field {
+	display: grid;
+	grid-template-columns: 190px minmax(0, 1fr);
+	align-items: center;
+	column-gap: 12px;
+	margin-bottom: 10px;
+}
+
+.callflows-ring-group-editor .rg-label {
+	color: #5f6368;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+.callflows-ring-group-editor .rg-control-inline {
+	display: flex;
+	align-items: center;
+	column-gap: 12px;
+}
+
+.callflows-ring-group-editor .rg-control-inline .rg-select {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.callflows-ring-group-editor .rg-control-inline .rg-link {
+	flex: 0 0 auto;
+}
+
+/* --- section chrome ----------------------------------------------------- */
+
+.callflows-ring-group-editor .rg-section-title {
+	display: block;
+	margin-bottom: 6px;
+	color: #5f6368;
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+/* --- member picker ------------------------------------------------------ */
+
+.callflows-ring-group-editor .rg-picker {
+	position: relative;
+	margin-bottom: 14px;
+}
+
+.callflows-ring-group-editor .rg-picker-bar {
+	display: grid;
+	grid-template-columns: 190px minmax(0, 1fr);
+	column-gap: 12px;
+	align-items: center;
+}
+
+.callflows-ring-group-editor .rg-search {
+	position: relative;
+}
+
+.callflows-ring-group-editor .rg-search .rg-input {
+	padding-left: 32px;
+	padding-right: 30px;
+}
+
+.callflows-ring-group-editor .rg-search-icon {
+	position: absolute;
+	top: 0;
+	left: 8px;
+	color: #9aa0a6;
+	font-size: 18px;
+	line-height: 30px;
+	pointer-events: none;
+}
+
+.callflows-ring-group-editor .rg-search-clear {
+	position: absolute;
+	top: 0;
+	right: 4px;
+	width: 24px;
+	height: 30px;
+	padding: 0;
+	border: none;
+	background: none;
+	color: #9aa0a6;
+	font-size: 18px;
+	line-height: 30px;
+	text-align: center;
+	cursor: pointer;
+	outline: none;
+}
+
+.callflows-ring-group-editor .rg-search-clear:hover {
+	color: #3c4043;
+}
+
+/* built to match the Chosen drop beside it (vendor chosen css plus
+   css/lib/custom/chosen-add.scss): the same blue border and 4px rounding on the
+   bottom corners only. It sits flush below the search box and draws no border of
+   its own along the top, so the box's own bottom border is the line between the
+   two - results then scroll up to a visible edge instead of fading out under the
+   field */
+.callflows-ring-group-editor .rg-picker-results {
+	position: absolute;
+	top: 100%;
+	right: 0;
+	left: 202px;
+	z-index: 20;
+	overflow: hidden;
+	border: 1px solid #2297ff;
+	border-top: none;
+	border-radius: 0 0 4px 4px;
+	background: #ffffff;
+	box-shadow: 0 6px 18px rgba(32, 33, 36, 0.16);
+}
+
+/* the scrolling is a level in from the rounded panel: a scrollbar is painted
+   inside the box but is not clipped by its border-radius, so scrolling the panel
+   itself would square off the bottom corner the scrollbar sits in */
+.callflows-ring-group-editor .rg-picker-scroll {
+	max-height: 250px;
+	overflow-y: auto;
+	overflow-x: hidden;
+}
+
+/* while the panel is open the search box is the top half of one control, so it
+   keeps the active border even once focus moves on and gives up its bottom
+   corners - the same treatment chosen-with-drop gives its own single. Its bottom
+   border is the divider the results scroll up to rather than part of the outline,
+   so it stays the ordinary field grey */
+.callflows-ring-group-editor .rg-picker-open .rg-search .rg-input {
+	border-color: #2297ff;
+	border-bottom-color: #c0c0c9;
+	border-bottom-right-radius: 0;
+	border-bottom-left-radius: 0;
+}
+
+.callflows-ring-group-editor .rg-result {
+	display: grid;
+	grid-template-columns: 22px minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: 8px;
+	height: 36px;
+	padding: 0 10px;
+	border-bottom: 1px solid #f1f3f5;
+	cursor: pointer;
+}
+
+.callflows-ring-group-editor .rg-result:last-child {
+	border-bottom: none;
+}
+
+.callflows-ring-group-editor .rg-result:hover,
+.callflows-ring-group-editor .rg-result.rg-active {
+	background: #eef7fb;
+}
+
+.callflows-ring-group-editor .rg-result-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* the extension and the type badge share the last grid track, so a row without
+   an extension still lines its badge up with the rest */
+.callflows-ring-group-editor .rg-result-meta {
+	display: flex;
+	align-items: center;
+	column-gap: 8px;
+}
+
+.callflows-ring-group-editor .rg-result-ext {
+	color: #5f6368;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.callflows-ring-group-editor .rg-badge {
+	padding: 1px 7px;
+	border-radius: 9px;
+	background: #eceff3;
+	color: #5f6368;
+	font-size: 11px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+
+.callflows-ring-group-editor .rg-picker-message {
+	padding: 14px 12px;
+	color: #5f6368;
+	text-align: center;
+}
+
+.callflows-ring-group-editor .rg-picker-more {
+	padding: 9px 12px;
+	border-top: 1px solid #f1f3f5;
+	background: #fafbfc;
+	font-size: 12px;
+}
+
+/* --- member list -------------------------------------------------------- */
+
+.callflows-ring-group-editor .rg-members {
+	border: 1px solid #e0e3e7;
+	border-radius: 6px;
+	overflow: hidden;
+	background: #ffffff;
+}
+
+.callflows-ring-group-editor .rg-members-scroll {
+	max-height: 264px;
+	overflow-y: auto;
+	overflow-x: hidden;
+}
+
+/* one column template, shared by the header and every row, so they cannot
+   drift out of alignment */
+/* the delay/timeout tracks are sized for their header labels, not for the
+   inputs, so "Timeout(s)" always sits on one line; the inputs stay narrow and
+   are centred within the track */
+.callflows-ring-group-editor .rg-grid {
+	display: grid;
+	grid-template-columns: 18px 22px minmax(0, 1fr) 82px 82px 30px;
+	align-items: center;
+	column-gap: 8px;
+	padding: 0 10px;
+}
+
+.callflows-ring-group-editor .rg-members.rg-no-delay .rg-grid {
+	grid-template-columns: 18px 22px minmax(0, 1fr) 82px 30px;
+}
+
+.callflows-ring-group-editor .rg-members.rg-no-delay .rg-cell-delay {
+	display: none !important;
+}
+
+/* a page group rings everyone at once, so its rows are just the handle, the icon,
+   the name and the remove button - the member template leaves the delay and
+   timeout cells out altogether rather than hiding them */
+.callflows-ring-group-editor .rg-members.rg-no-timing .rg-grid {
+	grid-template-columns: 18px 22px minmax(0, 1fr) 30px;
+}
+
+.callflows-ring-group-editor .rg-head {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	height: 34px;
+	border-bottom: 1px solid #e0e3e7;
+	background: #f7f8fa;
+	color: #5f6368;
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	white-space: nowrap;
+}
+
+.callflows-ring-group-editor .rg-cell-delay,
+.callflows-ring-group-editor .rg-cell-timeout {
+	overflow: hidden;
+	text-align: center;
+	text-overflow: ellipsis;
+}
+
+.callflows-ring-group-editor .rg-member {
+	height: 40px;
+	border-bottom: 1px solid #f1f3f5;
+	background: #ffffff;
+}
+
+.callflows-ring-group-editor .rg-member:last-child {
+	border-bottom: none;
+}
+
+.callflows-ring-group-editor .rg-member:hover {
+	background: #f7fbfd;
+}
+
+.callflows-ring-group-editor .rg-handle {
+	color: #b6bcc4;
+	font-size: 18px;
+	line-height: 1;
+	cursor: move;
+}
+
+.callflows-ring-group-editor .rg-member:hover .rg-handle {
+	color: #5f6368;
+}
+
+.callflows-ring-group-editor .rg-icon {
+	color: #5f6368;
+	font-size: 20px;
+	line-height: 1;
+}
+
+/* name and extension share the one flexible track, so the delay and timeout
+   columns stay aligned with the header no matter how long the name is;
+   baseline rather than centre, so the smaller extension text sits on the
+   same line as the name instead of floating beside it */
+.callflows-ring-group-editor .rg-member-main {
+	display: flex;
+	align-items: baseline;
+	min-width: 0;
+	column-gap: 5px;
+}
+
+.callflows-ring-group-editor .rg-member-name {
+	flex: 0 1 auto;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.callflows-ring-group-editor .rg-member-ext {
+	flex: none;
+	color: #5f6368;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.callflows-ring-group-editor .rg-cell-delay .rg-input,
+.callflows-ring-group-editor .rg-cell-timeout .rg-input {
+	display: inline-block;
+	width: 58px;
+	height: 26px;
+	padding: 0 4px;
+	font-size: 12px;
+	line-height: 24px;
+	text-align: center;
+}
+
+.callflows-ring-group-editor .rg-remove {
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: none;
+	color: #9aa0a6;
+	font-size: 18px;
+	line-height: 26px;
+	text-align: center;
+	cursor: pointer;
+	outline: none;
+}
+
+.callflows-ring-group-editor .rg-remove:hover {
+	background: #fce8e6;
+	color: #c5221f;
+}
+
+.callflows-ring-group-editor .rg-empty {
+	padding: 34px 20px;
+	color: #5f6368;
+	text-align: center;
+}
+
+/* jQuery UI sortable */
+.callflows-ring-group-editor .rg-placeholder {
+	height: 40px;
+	border: 1px dashed #9fd7ea;
+	background: #eef7fb;
+}
+
+.callflows-ring-group-editor .rg-member.ui-sortable-helper {
+	border: 1px solid #d3d7dd;
+	box-shadow: 0 4px 12px rgba(32, 33, 36, 0.18);
+}
+
+/* --- notice / footer ---------------------------------------------------- */
+
+.callflows-ring-group-editor .rg-notice {
+	margin-top: 12px;
+	padding: 8px 12px;
+	border: 1px solid #f5d9a8;
+	border-radius: 4px;
+	background: #fdf6e6;
+	color: #8a6d3b;
+	font-size: 12px;
+}
+
+.callflows-ring-group-editor .rg-footer {
+	padding: 18px 0 6px;
+	text-align: center;
+}
