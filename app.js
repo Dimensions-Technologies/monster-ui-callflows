@@ -2038,6 +2038,12 @@ define(function(require) {
 					delete newData.caller_id;
 				}
 
+				// Set or remove the fwd_pai default_cavs per whitelabel.showPAssertedIdentity
+				var assertedOnForm = _.has(formData, 'caller_id.asserted'),
+					assertedSet = !_.isEmpty(_.get(newData, 'caller_id.asserted.number')),
+					assertedCleared = assertedOnForm && !assertedSet && !_.isEmpty(_.get(data.account, 'caller_id.asserted.number')),
+					fwdPaiCavsRemoved = self.accountSettingsSyncFwdPaiDefaultCavs(newData);
+
 				if (!miscSettings.hidePreflow) {
 					if (formData.preflow.always === '_disabled') {
 						delete newData.preflow.always;
@@ -2070,8 +2076,52 @@ define(function(require) {
 								accountId: newData.id,
 								data: newData
 							},
-							success: function(data, status) {
-								self.renderAccountSettings(template.closest('.callflow-edition'));
+							success: function(updated, status) {
+								var renderSettings = function() {
+									self.renderAccountSettings(template.closest('.callflow-edition'));
+								};
+
+								// Follow-up PATCH to work around a Kazoo cache timing issue.
+								// The directory cache rebuilds from the shared accounts database copy as
+								// soon as the account's own database changes, which is before the accounts
+								// copy is updated. After a single save, calls keep sending the previous
+								// value for up to an hour (kazoo_directory.cache_lifetime). The second save
+								// rebuilds from the updated copy.
+								// The root cause is that Kazoo's directory cache only listens for changes
+								// to the account's own database, not the accounts copy
+								// (kz_directory_device / kz_directory_user cache_origin/3). The fix there
+								// is to add {'db', ?KZ_ACCOUNTS_DB, AccountId} to the cache origin; once
+								// that is in place this follow-up PATCH can be removed.
+								if (assertedOnForm && assertedSet) {
+									// P-Asserted-ID set: PATCH with just caller_id.asserted
+									self.callApi({
+										resource: 'account.patch',
+										data: {
+											accountId: newData.id,
+											data: {
+												caller_id: {
+													asserted: newData.caller_id.asserted
+												}
+											}
+										},
+										success: renderSettings,
+										error: renderSettings
+									});
+								} else if (assertedCleared || fwdPaiCavsRemoved) {
+									// P-Asserted-ID cleared or fwd_pai default_cavs removed:
+									// PATCH with the full saved document
+									self.callApi({
+										resource: 'account.patch',
+										data: {
+											accountId: newData.id,
+											data: updated.data
+										},
+										success: renderSettings,
+										error: renderSettings
+									});
+								} else {
+									renderSettings();
+								}
 
 								/* added toaster for future use
 								monster.ui.toast({
@@ -5164,6 +5214,60 @@ define(function(require) {
 					_.unset(obj, key);
 				}
 			});
+		},
+
+		/**
+		 * Sets the fwd_pai default_cavs, which map to caller_id.asserted on the
+		 * account, device and user docs, when whitelabel.showPAssertedIdentity is
+		 * true, even when no P-Asserted-ID is set on the account; removes them when
+		 * it is false. Other entries in default_cavs are left alone.
+		 * @param  {Object} accountDoc  Account document to update in place
+		 * @return {Boolean}            True if any fwd_pai default_cavs were removed
+		 */
+		accountSettingsSyncFwdPaiDefaultCavs: function(accountDoc) {
+			var removed = false,
+				cavKeys = {
+					fwd_pai_number: ['caller_id', 'asserted', 'number'],
+					fwd_pai_name: ['caller_id', 'asserted', 'name'],
+					fwd_pai_realm: ['caller_id', 'asserted', 'realm']
+				},
+				cavScopes = ['account', 'device', 'user'];
+
+			// With whitelabel.showPAssertedIdentity, the default_cavs stay on the account
+			// even when no P-Asserted-ID is set there, so a P-Asserted-ID set on a user or
+			// device is still used
+			if (_.get(monster.config.whitelabel, 'showPAssertedIdentity', false)) {
+				_.each(cavScopes, function(scope) {
+					_.set(accountDoc, ['default_cavs', scope], _.assign(
+						{},
+						_.get(accountDoc, ['default_cavs', scope], {}),
+						_.cloneDeep(cavKeys)
+					));
+				});
+			} else {
+				if (_.has(accountDoc, 'default_cavs')) {
+					_.each(cavScopes, function(scope) {
+						var current = _.get(accountDoc, ['default_cavs', scope], {}),
+							cavs = _.omit(current, _.keys(cavKeys));
+
+						if (_.size(cavs) !== _.size(current)) {
+							removed = true;
+						}
+
+						if (_.isEmpty(cavs)) {
+							delete accountDoc.default_cavs[scope];
+						} else {
+							accountDoc.default_cavs[scope] = cavs;
+						}
+					});
+
+					if (_.isEmpty(accountDoc.default_cavs)) {
+						delete accountDoc.default_cavs;
+					}
+				}
+			}
+
+			return removed;
 		},
 
 		list_classifiers: function(callback) {
