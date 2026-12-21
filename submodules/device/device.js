@@ -776,7 +776,7 @@ define(function(require) {
 					rules: validation[deviceType]
 				};
 
-			if (_.includes(['ata', 'fax', 'mobile', 'sip_device', 'softphone'], deviceType)) {
+			if (_.includes(['ata', 'cellphone', 'fax', 'landline', 'mobile', 'sip_device', 'softphone'], deviceType)) {
 				_.merge(deviceTypeValidation, {
 					rules: {
 						'caller_id.asserted.name': { regex: /^[0-9A-Za-z ,]{0,30}$/ },
@@ -1816,8 +1816,11 @@ define(function(require) {
 					form_data.caller_id.external.number = form_data.caller_id.external.number.replace(/\s|\(|\)|-|\./g, '');
 				}
 			
-				form_data.caller_id.emergency.number = form_data.caller_id.emergency.number.replace(/\s|\(|\)|-|\./g, '');
-			
+				// guarded: some device types (e.g. landline) have no emergency caller id fields
+				if (!_.chain(form_data.caller_id).get('emergency.number', '').isEmpty().value()) {
+					form_data.caller_id.emergency.number = form_data.caller_id.emergency.number.replace(/\s|\(|\)|-|\./g, '');
+				}
+
 				if (!_.chain(form_data.caller_id).get('asserted.number', '').isEmpty().value()) {
 					form_data.caller_id.asserted.number = monster.util.getFormatPhoneNumber(form_data.caller_id.asserted.number).e164Number;
 				}

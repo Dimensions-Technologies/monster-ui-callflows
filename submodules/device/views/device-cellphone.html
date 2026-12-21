@@ -19,6 +19,7 @@
 	<div>
 		<ul class="tabs" data-tabs="tabs">
 			<li class="active"><a href="#basic">{{ i18n.callflows.device.basic }}</a></li>
+			<li><a href="#caller_id">{{ i18n.callflows.device.caller_id }}</a></li>
 			<li><a href="#options">{{ i18n.callflows.device.options }}</a></li>
 		</ul>
 		<form id="device-form" action="" method="post">
@@ -111,6 +112,67 @@
 					</div>
 					<input type="hidden" value="{{ data.device_type }}" name="device_type"/>
 					<input type="hidden" value="false" name="extra.notify_unregister"/>
+				</div>
+
+				<div id="caller_id">
+					<!-- external / off-net caller id -->
+					<h3>{{ i18n.callflows.device.outbound_calls }}</h3>
+
+					<div class="clearfix">
+						<label for="caller_id_name_external">{{ i18n.callflows.device.caller_id_name }}</label>
+						{{#unless miscSettings.readOnlyCallerIdName}}
+							<div class="input">
+								<input class="span4" id="caller_id_name_external" name="caller_id.external.name" type="text" placeholder="{{ i18n.callflows.device.caller_id_name_placeholder }}" value="{{data.caller_id.external.name}}" rel="popover" data-content="{{ i18n.callflows.device.caller_id_name_data_content2 }}" />
+							</div>
+						{{/unless}}
+						{{#if miscSettings.readOnlyCallerIdName}}
+							<div class="input">
+								<input disabled class="span4 input-readonly" id="caller_id_name_external" name="caller_id.external.name" type="text" placeholder="{{ i18n.callflows.device.caller_id_name_placeholder }}" value="{{data.caller_id.external.name}}"/>
+							</div>
+						{{/if}}
+					</div>
+
+					<div class="clearfix">
+						<label for="caller_id_number_external">{{ i18n.callflows.device.caller_id_number }}</label>
+						{{#if hasExternalCallerId}}
+							<div class="input caller-id-external-target caller-id-external-number"></div>
+						{{else}}
+							<div class="input">
+								<input class="span4" id="caller_id_number_external" name="caller_id.external.number" type="text" placeholder="+15555555555" value="{{data.caller_id.external.number}}" rel="popover" data-content="{{ i18n.callflows.device.caller_id_number_data_content2 }}" data-mask="phoneNumber" />
+							</div>
+						{{/if}}
+					</div>
+
+					<!-- p asserted id -->
+					{{#if showPAssertedIdentity}}
+						<hr />
+
+						<h3>{{ i18n.callflows.device.asserted }}</h3>
+						<div class="clearfix">
+							<label for="advanced_caller_id_name_asserted">{{ i18n.callflows.device.caller_id_name }}</label>
+							{{#unless miscSettings.readOnlyCallerIdName}}
+								<div class="input">
+									<input class="span4" id="advanced_caller_id_name_asserted" name="caller_id.asserted.name" type="text" placeholder="{{ i18n.callflows.device.caller_id_name_placeholder }}" value="{{ data.caller_id.asserted.name }}" rel="popover" data-content="{{ i18n.callflows.device.caller_id_name_data_content4 }}" />
+								</div>
+							{{/unless}}
+							{{#if miscSettings.readOnlyCallerIdName}}
+								<div class="input">
+									<input disabled class="span4 input-readonly" id="advanced_caller_id_name_asserted" name="caller_id.asserted.name" type="text" placeholder="{{ i18n.callflows.device.caller_id_name_placeholder }}" value="{{ data.caller_id.asserted.name }}" />
+								</div>
+							{{/if}}
+						</div>
+
+						<div class="clearfix">
+							<label for="advanced_caller_id_number_asserted">{{ i18n.callflows.device.caller_id_number }}</label>
+							{{#if hasExternalCallerId}}
+								<div class="input caller-id-asserted-target caller-id-asserted-number"></div>
+							{{else}}
+								<div class="input">
+									<input class="span4" id="advanced_caller_id_number_asserted" name="caller_id.asserted.number" type="text" placeholder="+15555555555" value="{{ data.caller_id.asserted.number }}" rel="popover" data-content="{{ i18n.callflows.device.caller_id_number_data_content4 }}" data-mask="phoneNumber" />
+								</div>
+							{{/if}}
+						</div>
+					{{/if}}
 				</div>
 
 				<div id="options">
